@@ -1,0 +1,124 @@
+@import "tailwindcss" source(none);
+@source "../public";
+@source "../admin";
+
+/* Jost (SIL OFL, see fonts/OFL-Jost.txt) is the free stand-in for the brand fonts, Brandon
+   Grotesque and Futura PT. Self-hosted, so the public check-in page makes no third-party requests. */
+@font-face { font-family: "Jost"; font-weight: 400; font-display: swap; src: url(fonts/jost-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Jost"; font-weight: 500; font-display: swap; src: url(fonts/jost-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "Jost"; font-weight: 700; font-display: swap; src: url(fonts/jost-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "Jost"; font-weight: 800; font-display: swap; src: url(fonts/jost-latin-800-normal.woff2) format("woff2"); }
+
+/* KMVT 2026 brand guide colors, plus the ink, card and tone colors used by the city SOP site. */
+@theme {
+  --color-kmvt-purple: #7a257a;
+  --color-kmvt-purple-dark: #631e63;
+  --color-kmvt-blue: #5275ba;
+  --color-kmvt-green: #009d84;
+
+  --color-ink: #231f2a;
+  --color-muted: #6f6a76;
+  --color-rule: #e2dee7;
+  --color-card: #f5f4f2;
+  --color-card-border: #e4e1e6;
+
+  --color-tint-purple: #f3eaf3;
+  --color-tint-blue: #e9f0f8;
+  --color-tint-green: #e6f4f1;
+  --color-tint-red: #fceae9;
+  --color-tint-yellow: #fbf3db;
+  --color-tint-gray: #f1f1ef;
+  --color-accent-green: #00826d;
+  --color-accent-red: #c4332b;
+  --color-accent-yellow: #b07d14;
+  --color-accent-gray: #787774;
+
+  --font-heading: "brandon-grotesque", "Brandon Grotesque", "Jost", system-ui, sans-serif;
+  --font-body: "futura-pt", "Futura PT", "Jost", system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply font-body text-ink;
+  }
+}
+
+@layer components {
+  /* Logo artwork used as a mask, so it takes the current text color (purple, or white on purple). */
+  .logo-lockup {
+    aspect-ratio: 710.2 / 92.9;
+    background-color: currentColor;
+    mask: url(logo.svg) left center / contain no-repeat;
+  }
+  .logo-mark {
+    aspect-ratio: 1;
+    background-color: currentColor;
+    mask: url(mark.svg) center / contain no-repeat;
+  }
+
+  /* Check-in keypad */
+  .key {
+    @apply h-20 rounded-lg bg-white/10 font-heading text-3xl font-bold text-white hover:bg-white/15 active:bg-white/25;
+  }
+
+  /* Admin */
+  .eyebrow {
+    @apply font-heading text-sm font-bold text-muted;
+  }
+  .page-title {
+    @apply font-heading text-3xl leading-tight font-extrabold text-kmvt-blue;
+  }
+  .section-title {
+    @apply font-heading text-xl font-extrabold text-ink;
+  }
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-1 rounded border border-zinc-300 bg-white px-4 font-heading text-sm font-bold text-zinc-700 hover:bg-zinc-100 disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply border-kmvt-purple bg-kmvt-purple text-white hover:bg-kmvt-purple-dark;
+  }
+  .btn-danger {
+    @apply border-red-200 text-accent-red hover:bg-tint-red;
+  }
+  .btn-sm {
+    @apply h-7 px-2.5 text-xs;
+  }
+  .input {
+    @apply h-9 w-full rounded border border-zinc-300 bg-white px-3 text-sm text-ink focus:border-kmvt-purple focus:ring-2 focus:ring-kmvt-purple/20 focus:outline-none;
+  }
+  /* Native selects put their arrow wherever the browser likes; draw our own, evenly inset. */
+  select.input {
+    @apply appearance-none pr-9;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%236f6a76' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
+    background-position: right 0.75rem center;
+    background-repeat: no-repeat;
+    background-size: 1rem;
+  }
+  .label {
+    @apply mb-1 block font-heading text-xs font-bold text-muted;
+  }
+  .card {
+    @apply rounded-lg border border-card-border bg-card;
+  }
+  .panel {
+    @apply rounded-lg border border-card-border bg-white;
+  }
+  .table {
+    @apply w-full text-left text-sm;
+  }
+  .table th {
+    @apply border-b border-rule px-3 py-2 font-heading text-xs font-bold whitespace-nowrap text-muted;
+  }
+  .table td {
+    @apply border-b border-rule/60 px-3 py-2.5 align-top;
+  }
+  .table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .badge {
+    @apply inline-flex items-center rounded px-1.5 py-0.5 font-heading text-xs font-bold whitespace-nowrap;
+  }
+  .dialog {
+    @apply m-auto w-full max-w-md rounded-lg p-0 text-ink shadow-xl backdrop:bg-ink/50;
+  }
+}

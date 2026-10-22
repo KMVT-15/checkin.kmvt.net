@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log · Control Room Check-in</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="min-h-screen bg-white">
+  <div id="nav"></div>
+
+  <main class="mx-auto max-w-6xl space-y-6 px-4 py-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="eyebrow">Control Room Check-in</p>
+        <h1 class="page-title">Log</h1>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <select class="input w-48" id="f-operator" aria-label="Operator"><option value="">All operators</option></select>
+        <select class="input w-48" id="f-location" aria-label="Location"><option value="">All locations</option></select>
+        <button id="add" class="btn">Add check-in</button>
+        <button id="export" class="btn">Export CSV</button>
+      </div>
+    </div>
+
+    <div class="panel overflow-x-auto">
+      <table class="table">
+        <thead>
+          <tr><th>Date</th><th>Operator</th><th>Location</th><th>Checked in</th><th>Checked out</th><th>Elapsed</th><th>IP</th><th></th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <dialog id="dialog" class="dialog">
+    <form id="form" class="space-y-4 p-6">
+      <h2 id="dialog-title" class="section-title">Edit check-in</h2>
+      <div>
+        <label class="label" for="c-operator">Operator</label>
+        <select class="input" id="c-operator" name="operator_id" required></select>
+      </div>
+      <div>
+        <label class="label" for="c-location">Location</label>
+        <select class="input" id="c-location" name="location_id" required></select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="label" for="c-in">Checked in</label>
+          <input class="input" type="datetime-local" step="1" id="c-in" name="in_at" required>
+        </div>
+        <div>
+          <label class="label" for="c-out">Checked out (blank if still there)</label>
+          <input class="input" type="datetime-local" step="1" id="c-out" name="out_at">
+        </div>
+      </div>
+      <p id="form-error" class="hidden text-sm text-accent-red"></p>
+      <div class="flex gap-2">
+        <button type="button" id="delete" class="btn btn-danger">Delete</button>
+        <button type="button" id="cancel" class="btn ml-auto">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/admin.js"></script>
+  <script>
+    const LIMIT = 500;
+    const dialog = document.getElementById('dialog');
+    const form = document.getElementById('form');
+    const operatorFilter = document.getElementById('f-operator');
+    const locationFilter = document.getElementById('f-location');
+    let rows = [];
+    let editingId = null;
+
+    const durationMs = (c) => (c.out_at ? new Date(c.out_at) : new Date()) - new Date(c.in_at);
+    const deleted = (flag) => (flag ? ' <span class="text-xs text-muted">(deleted)</span>' : '');
+
+    function checkedOut(c) {
+      if (!c.out_at) return '<span class="badge bg-tint-green text-accent-green">Here now</span>';
+      const guess = c.out_by === 'auto' && !c.edited_at
+        ? ' <span class="badge bg-tint-yellow text-accent-yellow" title="They never checked out. This was closed when they next checked in somewhere else, so the time is a guess. Edit it to fix.">Didn\'t check out</span>'
+        : '';
+      return fmtTime(c.out_at) + guess;
+    }
+
+    function render() {
+      document.getElementById('rows').innerHTML = rows.length
+        ? rows.map((c) => `
+            <tr>
+              <td class="whitespace-nowrap">${esc(fmtDate(c.in_at))}</td>
+              <td class="font-heading font-bold whitespace-nowrap">${esc(fullName(c))}${deleted(c.operator_deleted)}</td>
+              <td class="whitespace-nowrap">${esc(c.location_name)}${deleted(c.location_deleted)}</td>
+              <td class="tabular-nums">${fmtTime(c.in_at)}</td>
+              <td class="whitespace-nowrap tabular-nums">${checkedOut(c)}</td>
+              <td class="whitespace-nowrap tabular-nums"${c.out_at ? '>' + fmtDuration(durationMs(c)) : ` data-since="${esc(c.in_at)}">${elapsed(c.in_at)}`}</td>
+              <td class="whitespace-nowrap">${ipCell(c.in_ip, c.in_ip_new)}</td>
+              <td class="text-right">
+                ${c.operator_deleted || c.location_deleted ? '' : `<button class="btn btn-sm" data-edit="${c.id}">Edit</button>`}
+              </td>
+            </tr>`).join('')
+        : '<tr><td colspan="8" class="text-muted">No check-ins yet.</td></tr>';
+    }
+
+    async function load() {
+      const params = new URLSearchParams({ limit: LIMIT });
+      if (operatorFilter.value) params.set('operator_id', operatorFilter.value);
+      if (locationFilter.value) params.set('location_id', locationFilter.value);
+      rows = (await attempt(() => api(`/checkins?${params}`))) ?? [];
+      render();
+    }
+
+    async function loadChoices() {
+      const [operators, locations] = await Promise.all([api('/operators'), api('/locations')]);
+      const opts = (list, label) => list.map((x) => `<option value="${x.id}">${esc(label(x))}</option>`).join('');
+      operatorFilter.insertAdjacentHTML('beforeend', opts(operators, fullName));
+      locationFilter.insertAdjacentHTML('beforeend', opts(locations, (l) => l.name));
+      form.elements.operator_id.innerHTML = '<option value="">Choose…</option>' + opts(operators, fullName);
+      form.elements.location_id.innerHTML = '<option value="">Choose…</option>' + opts(locations, (l) => l.name);
+    }
+
+    function openDialog(checkin) {
+      editingId = checkin?.id ?? null;
+      document.getElementById('dialog-title').textContent = checkin ? 'Edit check-in' : 'Add check-in';
+      document.getElementById('delete').classList.toggle('hidden', !checkin);
+      form.elements.operator_id.value = checkin?.operator_id ?? '';
+      form.elements.location_id.value = checkin?.location_id ?? '';
+      form.elements.in_at.value = toLocalInput(checkin?.in_at);
+      form.elements.out_at.value = toLocalInput(checkin?.out_at);
+      document.getElementById('form-error').classList.add('hidden');
+      dialog.showModal();
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = form.elements;
+      const body = {
+        operator_id: f.operator_id.value,
+        location_id: f.location_id.value,
+        in_at: f.in_at.value ? new Date(f.in_at.value).toISOString() : null,
+        out_at: f.out_at.value ? new Date(f.out_at.value).toISOString() : null,
+      };
+      try {
+        if (editingId) await api(`/checkins/${editingId}`, 'PUT', body);
+        else await api('/checkins', 'POST', body);
+        dialog.close();
+      } catch (err) {
+        const el = document.getElementById('form-error');
+        el.textContent = err.message;
+        el.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('delete').addEventListener('click', async () => {
+      const ok = await modal({ title: 'Delete this check-in?', message: "This can't be undone.", confirmLabel: 'Delete', danger: true });
+      if (!ok) return;
+      dialog.close();
+      await attempt(() => api(`/checkins/${editingId}`, 'DELETE'));
+    });
+
+    function exportCsv() {
+      const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const local = (iso) => (iso ? toLocalInput(iso).replace('T', ' ') : '');
+      const lines = [
+        ['Operator', 'Location', 'Checked in', 'Checked out', 'Elapsed', 'Check-in IP', 'Check-out IP'],
+        ...rows.map((c) => [
+          fullName(c), c.location_name, local(c.in_at), local(c.out_at),
+          c.out_at ? fmtDuration(durationMs(c)) : '', c.in_ip, c.out_ip,
+        ]),
+      ];
+      const blob = new Blob([lines.map((l) => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `check-ins-${local(new Date().toISOString()).slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    operatorFilter.addEventListener('change', load);
+    locationFilter.addEventListener('change', load);
+    document.getElementById('add').addEventListener('click', () => openDialog());
+    document.getElementById('export').addEventListener('click', exportCsv);
+    document.getElementById('cancel').addEventListener('click', () => dialog.close());
+    document.getElementById('rows').addEventListener('click', (e) => {
+      const editId = e.target.closest('[data-edit]')?.dataset.edit;
+      if (editId) openDialog(rows.find((c) => c.id === Number(editId)));
+    });
+
+    attempt(loadChoices);
+    live(load);
+  </script>
+</body>
+</html>

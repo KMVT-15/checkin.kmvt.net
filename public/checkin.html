@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Operator check-in</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="min-h-screen bg-kmvt-purple text-white select-none">
+  <main class="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-4 py-8">
+    <header class="flex flex-col items-center text-center">
+      <div class="logo-lockup h-8 text-white" role="img" aria-label="KMVT 15 Silicon Valley Community Media"></div>
+      <p id="location" class="mt-6 font-heading text-lg font-bold text-white/80">&nbsp;</p>
+      <p id="clock" class="font-heading text-5xl font-extrabold tabular-nums sm:text-6xl">&nbsp;</p>
+      <p id="date" class="mt-1 text-white/70">&nbsp;</p>
+    </header>
+
+    <!-- Someone is checked in: show them, with a check-out button. -->
+    <section id="here-view" class="hidden space-y-3">
+      <div id="here-list" class="space-y-3"></div>
+      <button id="another" class="w-full py-2 text-sm text-white/70 underline underline-offset-4 hover:text-white">Another operator checking in?</button>
+    </section>
+
+    <!-- Nobody is checked in (or another operator is joining): PIN pad. -->
+    <section id="pin-view" class="hidden space-y-4">
+      <p id="pin-prompt" class="text-center text-white/80">Enter your PIN to check in</p>
+      <div class="flex h-14 items-center justify-center gap-3 rounded-lg bg-white/10" id="pin-dots"></div>
+      <div id="keypad" class="grid grid-cols-3 gap-3">
+        <button data-key="1" class="key">1</button>
+        <button data-key="2" class="key">2</button>
+        <button data-key="3" class="key">3</button>
+        <button data-key="4" class="key">4</button>
+        <button data-key="5" class="key">5</button>
+        <button data-key="6" class="key">6</button>
+        <button data-key="7" class="key">7</button>
+        <button data-key="8" class="key">8</button>
+        <button data-key="9" class="key">9</button>
+        <button data-key="clear" class="key text-lg! text-white/70">Clear</button>
+        <button data-key="0" class="key">0</button>
+        <button data-key="back" class="key text-white/70" aria-label="Delete last digit">&#9003;</button>
+      </div>
+      <button id="btn-in" class="h-16 w-full rounded-lg bg-kmvt-green font-heading text-xl font-bold enabled:hover:brightness-110 disabled:opacity-40" disabled>Check in</button>
+      <button id="cancel-pin" class="hidden w-full py-2 text-sm text-white/70 underline underline-offset-4 hover:text-white">Cancel</button>
+    </section>
+
+    <p id="error" class="hidden rounded-lg bg-accent-red px-4 py-3 text-center font-heading text-lg font-bold" role="alert"></p>
+    <p id="offline" class="hidden text-center text-sm text-white/70">Connection lost, reconnecting…</p>
+  </main>
+
+  <div id="overlay" class="fixed inset-0 hidden"></div>
+
+  <script>
+    const MAX_PIN = 8;
+    const MIN_PIN = 4;
+    const base = location.pathname.replace(/\/+$/, '');
+    let here = [];        // who is checked in at this location
+    let joining = false;  // showing the PIN pad while someone is already checked in
+    let pin = '';
+    let busy = false;
+    let errorTimer;
+    let socket;
+    let retries = 0;
+    let gone = false;     // the link was deleted or replaced
+
+    const $ = (id) => document.getElementById(id);
+    const pad = (n) => String(n).padStart(2, '0');
+    const clockTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    // Fixed times are HH:MM.
+    const timeOf = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+    // Lengths of time use units so they never look like a time of day: 34s, 12m 04s, 2h 05m 09s.
+    function elapsed(fromIso, to = Date.now()) {
+      const secs = Math.max(0, Math.floor((to - new Date(fromIso)) / 1000));
+      const h = Math.floor(secs / 3600);
+      const m = Math.floor(secs / 60) % 60;
+      const s = secs % 60;
+      if (h) return `${h}h ${pad(m)}m ${pad(s)}s`;
+      return m ? `${m}m ${pad(s)}s` : `${s}s`;
+    }
+
+    function tick() {
+      const d = new Date();
+      $('clock').textContent = clockTime(d);
+      $('date').textContent = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+      for (const el of document.querySelectorAll('[data-since]')) el.textContent = elapsed(el.dataset.since);
+    }
+
+    // ---------- Rendering ----------
+
+    function render() {
+      const pinMode = here.length === 0 || joining;
+      $('pin-view').classList.toggle('hidden', !pinMode);
+      $('here-view').classList.toggle('hidden', pinMode);
+      $('cancel-pin').classList.toggle('hidden', here.length === 0);
+      $('pin-prompt').textContent = here.length ? 'Enter your PIN to check in as well' : 'Enter your PIN to check in';
+
+      const list = $('here-list');
+      list.innerHTML = '';
+      for (const person of here) {
+        const card = document.createElement('div');
+        card.className = 'rounded-xl bg-white p-6 text-center text-ink';
+        card.innerHTML = `
+          <span class="badge bg-tint-green text-accent-green">Checked in</span>
+          <p class="name mt-2 font-heading font-extrabold break-words text-kmvt-purple ${here.length > 1 ? 'text-3xl' : 'text-5xl'}"></p>
+          <div class="mt-4 grid grid-cols-2 gap-2">
+            <div>
+              <p class="font-heading text-sm font-bold text-muted">Since</p>
+              <p class="font-heading text-2xl font-extrabold tabular-nums">${timeOf(person.in_at)}</p>
+            </div>
+            <div>
+              <p class="font-heading text-sm font-bold text-muted">Elapsed</p>
+              <p class="font-heading text-2xl font-extrabold whitespace-nowrap tabular-nums" data-since="${person.in_at}">${elapsed(person.in_at)}</p>
+            </div>
+          </div>
+          <button class="checkout mt-6 h-16 w-full rounded-lg bg-kmvt-blue font-heading text-xl font-bold text-white hover:brightness-110">Check out</button>`;
+        card.querySelector('.name').textContent = person.first_name;
+        card.querySelector('.checkout').addEventListener('click', () => confirmCheckOut(person));
+        list.append(card);
+      }
+      renderPin();
+    }
+
+    function renderPin() {
+      $('pin-dots').innerHTML = pin.length
+        ? '<span class="size-4 rounded-full bg-white"></span>'.repeat(pin.length)
+        : '<span class="text-white/50">PIN</span>';
+      $('btn-in').disabled = busy || pin.length < MIN_PIN;
+    }
+
+    // Errors show under the page for a few seconds; nothing needs tapping away.
+    function showError(text) {
+      $('error').textContent = text;
+      $('error').classList.remove('hidden');
+      clearTimeout(errorTimer);
+      errorTimer = setTimeout(hideError, 5000);
+    }
+
+    function hideError() {
+      clearTimeout(errorTimer);
+      $('error').classList.add('hidden');
+    }
+
+    // ---------- Check-out confirmation ----------
+
+    const overlayOpen = () => !$('overlay').classList.contains('hidden');
+
+    function closeOverlay() {
+      $('overlay').className = 'fixed inset-0 hidden';
+      $('overlay').innerHTML = '';
+    }
+
+    function confirmCheckOut(person) {
+      hideError();
+      const el = $('overlay');
+      el.className = 'fixed inset-0 flex flex-col items-center justify-center gap-3 bg-kmvt-purple px-6 text-center text-white';
+      el.innerHTML = `
+        <p class="font-heading text-5xl font-extrabold"></p>
+        <p class="text-2xl">Checked in since ${timeOf(person.in_at)}</p>
+        <div class="mt-8 grid w-full max-w-md grid-cols-2 gap-3">
+          <button data-answer="no" class="h-16 rounded-lg bg-white/15 font-heading text-xl font-bold hover:bg-white/25">Cancel</button>
+          <button data-answer="yes" class="h-16 rounded-lg bg-kmvt-blue font-heading text-xl font-bold hover:brightness-110">Check out</button>
+        </div>`;
+      el.children[0].textContent = `Check out ${person.first_name}?`;
+      el.onclick = (e) => {
+        const answer = e.target.closest('[data-answer]')?.dataset.answer;
+        if (answer === 'no') closeOverlay();
+        if (answer === 'yes') checkOut(person);
+      };
+    }
+
+    // ---------- Server ----------
+
+    async function post(path, body) {
+      const res = await fetch(base + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 404) throw Object.assign(new Error('gone'), { gone: true });
+      return { res, data: await res.json().catch(() => ({})) };
+    }
+
+    function linkGone() {
+      gone = true;
+      socket?.close();
+      closeOverlay();
+      document.querySelector('main').innerHTML = `
+        <div class="text-center">
+          <p class="font-heading text-4xl font-extrabold">Link not valid</p>
+          <p class="mt-3 text-xl text-white/80">This check-in link is no longer active. Please contact your coordinator.</p>
+        </div>`;
+    }
+
+    // At most one reload at a time; changes that arrive meanwhile trigger one more afterwards.
+    let loading = false;
+    let loadAgain = false;
+    async function loadState() {
+      if (loading) { loadAgain = true; return; }
+      loading = true;
+      try {
+        const res = await fetch(base + '/state');
+        if (res.status === 404) return linkGone();
+        const state = await res.json();
+        $('location').textContent = state.name;
+        document.title = `Check-in · ${state.name}`;
+        here = state.here;
+        if (!here.length) joining = false;
+        render();
+      } catch {
+        // Offline; the live connection reloads once it's back.
+      } finally {
+        loading = false;
+        if (loadAgain) { loadAgain = false; loadState(); }
+      }
+    }
+
+    async function checkIn() {
+      if (busy || pin.length < MIN_PIN) return;
+      busy = true;
+      hideError();
+      renderPin();
+      try {
+        const { res, data } = await post('/check-in', { pin });
+        if (res.status === 401) showError('PIN not recognized. Please try again.');
+        else if (!res.ok) showError(data.error || 'Something went wrong. Please try again.');
+        else joining = false;
+      } catch (err) {
+        if (err.gone) return linkGone();
+        showError("Couldn't connect. Check the internet connection and try again.");
+      } finally {
+        pin = '';
+        busy = false;
+        await loadState();
+      }
+    }
+
+    async function checkOut(person) {
+      try {
+        await post('/check-out', { id: person.id });
+      } catch (err) {
+        if (err.gone) return linkGone();
+        showError("Couldn't connect. Check the internet connection and try again.");
+      }
+      closeOverlay();
+      await loadState();
+    }
+
+    // ---------- Input ----------
+
+    function press(key) {
+      if (busy || overlayOpen() || $('pin-view').classList.contains('hidden')) return;
+      hideError();
+      if (key === 'clear') pin = '';
+      else if (key === 'back') pin = pin.slice(0, -1);
+      else if (pin.length < MAX_PIN) pin += key;
+      renderPin();
+    }
+
+    $('keypad').addEventListener('click', (e) => {
+      const key = e.target.closest('[data-key]')?.dataset.key;
+      if (key) press(key);
+    });
+    $('btn-in').addEventListener('click', checkIn);
+    $('another').addEventListener('click', () => { joining = true; hideError(); render(); });
+    $('cancel-pin').addEventListener('click', () => { joining = false; pin = ''; hideError(); render(); });
+
+    document.addEventListener('keydown', (e) => {
+      if (gone) return;
+      if (overlayOpen()) {
+        if (e.key === 'Escape') closeOverlay();
+        return;
+      }
+      if (/^\d$/.test(e.key)) press(e.key);
+      else if (e.key === 'Backspace') press('back');
+      else if (e.key === 'Escape') press('clear');
+      else if (e.key === 'Enter') checkIn();
+    });
+
+    // Live updates: reload whenever the server says something changed here.
+    function connectLive() {
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${base}/live`);
+      socket.onopen = () => { retries = 0; $('offline').classList.add('hidden'); loadState(); };
+      socket.onmessage = loadState;
+      socket.onclose = () => {
+        if (gone) return;
+        $('offline').classList.remove('hidden');
+        setTimeout(connectLive, Math.min(1000 * 2 ** retries++, 15000));
+      };
+    }
+    connectLive();
+
+    tick();
+    setInterval(tick, 1000);
+    loadState();
+  </script>
+</body>
+</html>

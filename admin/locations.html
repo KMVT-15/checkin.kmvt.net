@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Locations · Control Room Check-in</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="min-h-screen bg-white">
+  <div id="nav"></div>
+
+  <main class="mx-auto max-w-6xl space-y-6 px-4 py-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="eyebrow">Control Room Check-in</p>
+        <h1 class="page-title">Locations</h1>
+      </div>
+      <form id="add-form" class="flex gap-2">
+        <input class="input w-64" name="name" placeholder="e.g. Sunnyvale City Council" required>
+        <button class="btn btn-primary shrink-0">Add location</button>
+      </form>
+    </div>
+
+    <div id="list" class="space-y-4"></div>
+  </main>
+
+  <script src="/admin.js"></script>
+  <script>
+    let locations = [];
+
+    function knownIps(loc) {
+      if (!loc.known_ips.length) return '<p class="text-sm text-muted">Nobody has checked in here yet.</p>';
+      return `
+        <table class="text-sm">
+          ${loc.known_ips.map((r) => `
+            <tr>
+              <td class="pr-4 font-mono text-xs">${esc(r.ip)}</td>
+              <td class="pr-4">used ${r.uses} time${r.uses === 1 ? '' : 's'}</td>
+              <td class="text-muted">last ${esc(fmtDateTime(r.last_at))}</td>
+            </tr>`).join('')}
+        </table>`;
+    }
+
+    function render() {
+      document.getElementById('list').innerHTML = locations.length
+        ? locations.map((loc) => `
+            <div class="card space-y-4 p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="font-heading text-lg font-extrabold">${esc(loc.name)}
+                  ${loc.open_count ? `<span class="badge ml-1 bg-tint-green text-accent-green">${loc.open_count} checked in</span>` : ''}
+                </h2>
+                <div class="flex gap-2">
+                  <button class="btn btn-sm" data-rename="${loc.id}">Rename</button>
+                  <button class="btn btn-sm" data-regenerate="${loc.id}">New URL</button>
+                  <button class="btn btn-sm btn-danger" data-delete="${loc.id}">Delete</button>
+                </div>
+              </div>
+              <div>
+                <p class="label">Check-in URL</p>
+                <div class="flex gap-2">
+                  <input class="input font-mono text-xs" readonly value="${esc(loc.url)}" id="url-${loc.id}">
+                  <button class="btn shrink-0" data-copy="${loc.id}">Copy</button>
+                  <a class="btn shrink-0" href="${esc(loc.url)}" target="_blank" rel="noreferrer">Open</a>
+                </div>
+              </div>
+              <div>
+                <p class="label">IP addresses used here</p>
+                ${knownIps(loc)}
+              </div>
+            </div>`).join('')
+        : '<p class="text-sm text-muted">No locations yet.</p>';
+    }
+
+    async function load() {
+      locations = (await attempt(() => api('/locations'))) ?? [];
+      render();
+    }
+
+    async function copy(id, button) {
+      const input = document.getElementById(`url-${id}`);
+      try {
+        await navigator.clipboard.writeText(input.value);
+      } catch {
+        // The clipboard API needs HTTPS or localhost; fall back for plain-HTTP Tailscale addresses.
+        input.select();
+        document.execCommand('copy');
+      }
+      button.textContent = 'Copied';
+      setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+    }
+
+    document.getElementById('add-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target;
+      const created = await attempt(() => api('/locations', 'POST', { name: form.elements.name.value }));
+      if (created) form.reset();
+    });
+
+    document.getElementById('list').addEventListener('click', async (e) => {
+      const target = e.target.closest('button');
+      if (!target) return;
+      const { rename, regenerate, copy: copyId } = target.dataset;
+      const deleteId = target.dataset.delete;
+      const loc = locations.find((l) => l.id === Number(rename || regenerate || deleteId || copyId));
+
+      if (copyId) return copy(copyId, target);
+      if (rename) {
+        const name = await modal({ title: 'Rename location', value: loc.name, confirmLabel: 'Save' });
+        if (!name || name === loc.name) return;
+        await attempt(() => api(`/locations/${rename}`, 'PUT', { name }));
+      }
+      if (regenerate) {
+        const ok = await modal({
+          title: `Make a new URL for ${loc.name}?`,
+          message: 'The current URL will stop working immediately. Any shortcuts or bookmarks will require updating. This cannot be undone.',
+          confirmLabel: 'Make new URL', danger: true,
+        });
+        if (ok) await attempt(() => api(`/locations/${regenerate}/regenerate`, 'POST'));
+      }
+      if (deleteId) {
+        const ok = await modal({
+          title: `Delete ${loc.name}?`,
+          message: 'Anyone currently checked in will be checked out. This cannot be undone.',
+          confirmLabel: 'Delete', danger: true,
+        });
+        if (ok) await attempt(() => api(`/locations/${deleteId}`, 'DELETE'));
+      }
+    });
+
+    live(load);
+  </script>
+</body>
+</html>

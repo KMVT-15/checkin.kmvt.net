@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard · Control Room Check-in</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="min-h-screen bg-white">
+  <div id="nav"></div>
+
+  <main class="mx-auto max-w-6xl space-y-8 px-4 py-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="eyebrow">Control Room Check-in</p>
+        <h1 class="page-title">Dashboard</h1>
+      </div>
+      <p id="summary" class="font-heading text-lg font-bold text-muted"></p>
+    </div>
+
+    <section id="locations" class="space-y-3"></section>
+
+    <section>
+      <div class="mb-3 flex items-baseline justify-between">
+        <h2 class="section-title">Recent activity</h2>
+        <a href="/log" class="text-sm text-kmvt-blue underline underline-offset-2">Full log</a>
+      </div>
+      <div class="panel overflow-x-auto">
+        <table class="table">
+          <thead><tr><th>Time</th><th>Event</th><th>Operator</th><th>Location</th><th>IP</th></tr></thead>
+          <tbody id="activity"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/admin.js"></script>
+  <script>
+    const LONG_HOURS = 12;
+
+    function operatorLine(checkin) {
+      const long = (Date.now() - new Date(checkin.in_at)) / 3600000 >= LONG_HOURS;
+      return `
+        <div class="flex flex-wrap items-start gap-x-6 gap-y-3">
+          <div class="min-w-48 flex-1">
+            <p class="font-heading text-xl font-extrabold">${esc(fullName(checkin))}</p>
+            ${phoneLink(checkin.phone, 'text-muted')}
+          </div>
+          <!-- Fixed widths and value heights keep the columns lined up across rows. -->
+          <div class="w-20">
+            <p class="label mb-0">Checked in</p>
+            <p class="flex h-8 items-center font-heading text-2xl font-extrabold tabular-nums">${fmtTime(checkin.in_at)}</p>
+          </div>
+          <div class="w-40">
+            <p class="label mb-0">Elapsed</p>
+            <p class="flex h-8 items-center font-heading text-2xl font-extrabold whitespace-nowrap tabular-nums ${long ? 'text-accent-yellow' : 'text-accent-green'}" data-since="${esc(checkin.in_at)}">${elapsed(checkin.in_at)}</p>
+          </div>
+          <div class="w-40">
+            <p class="label mb-0">IP</p>
+            <p class="flex h-8 items-center gap-1">${ipCell(checkin.in_ip, checkin.in_ip_new)}</p>
+          </div>
+          <button class="btn btn-sm self-center" data-close="${checkin.id}" data-name="${esc(fullName(checkin))}">Check out</button>
+        </div>
+        ${long ? `<p class="mt-2"><span class="badge bg-tint-yellow text-accent-yellow">Checked in over ${LONG_HOURS} hours. Forgot to check out?</span></p>` : ''}`;
+    }
+
+    function locationRow(loc, here) {
+      if (here.length) {
+        return `
+          <div class="flex overflow-hidden rounded-lg border border-kmvt-green/40 bg-white">
+            <div class="w-2 shrink-0 bg-kmvt-green"></div>
+            <div class="flex flex-1 flex-col gap-4 p-4 md:flex-row md:items-center">
+              <div class="md:w-52 md:shrink-0">
+                <h2 class="font-heading text-lg font-extrabold">${esc(loc.name)}</h2>
+                <span class="badge bg-kmvt-green text-white">Staffed</span>
+              </div>
+              <div class="flex-1 divide-y divide-rule">
+                ${here.map((c) => `<div class="py-4 first:pt-0 last:pb-0">${operatorLine(c)}</div>`).join('')}
+              </div>
+            </div>
+          </div>`;
+      }
+      const last = loc.last
+        ? `Last: ${esc(fullName(loc.last))}, ${esc(fmtDateTime(loc.last.in_at))}–${esc(fmtTime(loc.last.out_at))}`
+        : 'Nobody has checked in here yet';
+      return `
+        <div class="flex overflow-hidden rounded-lg border border-card-border bg-card">
+          <div class="w-2 shrink-0 bg-zinc-300"></div>
+          <div class="flex flex-1 flex-col gap-1 p-4 md:flex-row md:items-center md:gap-4">
+            <div class="md:w-52 md:shrink-0">
+              <h2 class="font-heading text-lg font-extrabold text-muted">${esc(loc.name)}</h2>
+              <span class="badge bg-zinc-200 text-accent-gray">Unstaffed</span>
+            </div>
+            <p class="text-sm text-muted">${last}</p>
+          </div>
+        </div>`;
+    }
+
+    function render(data) {
+      const byLocation = new Map(data.locations.map((l) => [l.id, []]));
+      for (const checkin of data.open) byLocation.get(checkin.location_id)?.push(checkin);
+      const staffed = data.locations.filter((l) => byLocation.get(l.id).length).length;
+
+      document.getElementById('summary').textContent = data.locations.length
+        ? `${staffed} of ${data.locations.length} location${data.locations.length === 1 ? '' : 's'} staffed`
+        : '';
+
+      // Staffed locations first; the API already sorts by name.
+      const locations = [...data.locations].sort((a, b) => !byLocation.get(a.id).length - !byLocation.get(b.id).length);
+      document.getElementById('locations').innerHTML = locations.length
+        ? locations.map((loc) => locationRow(loc, byLocation.get(loc.id))).join('')
+        : '<p class="text-sm text-muted">No locations yet. <a class="text-kmvt-blue underline" href="/locations">Add one</a> to get a check-in URL.</p>';
+
+      document.getElementById('activity').innerHTML = data.events.length
+        ? data.events.map((e) => `
+            <tr>
+              <td class="whitespace-nowrap">${esc(fmtDateTime(e.at))}</td>
+              <td>${eventBadge(e.type)}</td>
+              <td>${e.operator_id ? esc(fullName(e)) : '<span class="text-muted">—</span>'}</td>
+              <td>${esc(e.location_name ?? '')}</td>
+              <td>${ipCell(e.ip, e.new_ip, e.user_agent)}</td>
+            </tr>`).join('')
+        : '<tr><td colspan="5" class="text-muted">Nothing yet.</td></tr>';
+    }
+
+    async function load() {
+      const data = await attempt(() => api('/dashboard'));
+      if (data) render(data);
+    }
+
+    document.getElementById('locations').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-close]');
+      if (!btn) return;
+      if (!await modal({ title: `Check out ${btn.dataset.name}?`, confirmLabel: 'Check out' })) return;
+      await attempt(() => api(`/checkins/${btn.dataset.close}/close`, 'POST'));
+    });
+
+    live(load);
+  </script>
+</body>
+</html>

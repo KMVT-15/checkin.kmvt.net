@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Operators · Control Room Check-in</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="min-h-screen bg-white">
+  <div id="nav"></div>
+
+  <main class="mx-auto max-w-6xl space-y-6 px-4 py-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="eyebrow">Control Room Check-in</p>
+        <h1 class="page-title">Operators</h1>
+      </div>
+      <div class="flex items-center gap-4">
+        <label class="flex items-center gap-2 text-sm text-muted">
+          <input type="checkbox" id="show-pins" class="accent-kmvt-purple"> Show PINs
+        </label>
+        <button id="add" class="btn btn-primary">Add operator</button>
+      </div>
+    </div>
+
+    <div class="panel overflow-x-auto">
+      <table class="table">
+        <thead><tr><th>Name</th><th>PIN</th><th>Phone</th><th>Status</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <dialog id="dialog" class="dialog">
+    <form id="form" class="space-y-4 p-6">
+      <h2 id="dialog-title" class="section-title">Add operator</h2>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="label" for="first_name">First name</label>
+          <input class="input" id="first_name" name="first_name" required autocomplete="off">
+        </div>
+        <div>
+          <label class="label" for="last_name">Last name</label>
+          <input class="input" id="last_name" name="last_name" autocomplete="off">
+        </div>
+      </div>
+      <div>
+        <label class="label" for="phone">Phone</label>
+        <input class="input" id="phone" name="phone" type="tel" autocomplete="off">
+      </div>
+      <div>
+        <label class="label" for="pin">PIN (4–8 digits, unique to this operator)</label>
+        <div class="flex gap-2">
+          <input class="input font-mono" id="pin" name="pin" required inputmode="numeric" pattern="\d{4,8}" maxlength="8" autocomplete="off">
+          <button type="button" id="generate" class="btn shrink-0">Generate</button>
+        </div>
+      </div>
+      <p id="form-error" class="hidden text-sm text-accent-red"></p>
+      <div class="flex justify-end gap-2">
+        <button type="button" id="cancel" class="btn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/admin.js"></script>
+  <script>
+    const dialog = document.getElementById('dialog');
+    const form = document.getElementById('form');
+    const showPins = document.getElementById('show-pins');
+    let operators = [];
+    let editingId = null;
+
+    function render() {
+      document.getElementById('rows').innerHTML = operators.length
+        ? operators.map((op) => `
+            <tr>
+              <td class="font-heading font-bold">${esc(fullName(op))}</td>
+              <td class="font-mono">${showPins.checked ? esc(op.pin) : '••••'}</td>
+              <td class="whitespace-nowrap">${phoneLink(op.phone)}</td>
+              <td>${op.checked_in_location
+                ? `<span class="badge bg-tint-green text-accent-green">Checked in · ${esc(op.checked_in_location)}</span>`
+                : `<span class="text-xs text-muted">${op.last_checkin_at ? 'Last checked in ' + esc(fmtDateTime(op.last_checkin_at)) : 'Never checked in'}</span>`}</td>
+              <td class="text-right whitespace-nowrap">
+                <button class="btn btn-sm" data-edit="${op.id}">Edit</button>
+                <button class="btn btn-sm btn-danger" data-delete="${op.id}">Delete</button>
+              </td>
+            </tr>`).join('')
+        : '<tr><td colspan="5" class="text-muted">No operators yet.</td></tr>';
+    }
+
+    async function load() {
+      operators = (await attempt(() => api('/operators'))) ?? [];
+      render();
+    }
+
+    function openDialog(op) {
+      editingId = op?.id ?? null;
+      document.getElementById('dialog-title').textContent = op ? 'Edit operator' : 'Add operator';
+      for (const field of ['first_name', 'last_name', 'phone', 'pin']) form.elements[field].value = op?.[field] ?? '';
+      document.getElementById('form-error').classList.add('hidden');
+      dialog.showModal();
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(form));
+      try {
+        if (editingId) await api(`/operators/${editingId}`, 'PUT', body);
+        else await api('/operators', 'POST', body);
+        dialog.close();
+      } catch (err) {
+        const el = document.getElementById('form-error');
+        el.textContent = err.message;
+        el.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('generate').addEventListener('click', () => {
+      const used = new Set(operators.map((op) => op.pin));
+      let pin;
+      do pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+      while (used.has(pin));
+      form.elements.pin.value = pin;
+    });
+
+    document.getElementById('add').addEventListener('click', () => openDialog());
+    document.getElementById('cancel').addEventListener('click', () => dialog.close());
+    showPins.addEventListener('change', render);
+    live(load);
+
+    document.getElementById('rows').addEventListener('click', async (e) => {
+      const editId = e.target.closest('[data-edit]')?.dataset.edit;
+      const deleteId = e.target.closest('[data-delete]')?.dataset.delete;
+      if (editId) openDialog(operators.find((op) => op.id === Number(editId)));
+      if (deleteId) {
+        const op = operators.find((o) => o.id === Number(deleteId));
+        const ok = await modal({
+          title: `Delete ${fullName(op)}?`,
+          message: 'Their PIN stops working immediately, their past check-ins will stay in the log. This cannot be undone.',
+          confirmLabel: 'Delete', danger: true,
+        });
+        if (ok) await attempt(() => api(`/operators/${deleteId}`, 'DELETE'));
+      }
+    });
+  </script>
+</body>
+</html>
