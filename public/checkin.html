@@ -9,8 +9,10 @@
   <link rel="icon" href="/assets/favicon.png" type="image/png">
   <link rel="stylesheet" href="/assets/app.css">
 </head>
-<body class="min-h-screen bg-kmvt-purple text-white select-none">
-  <main class="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 px-4 py-8">
+<body class="bg-kmvt-purple text-white select-none">
+  <!-- Always fits the window height: on short screens the whole page is scaled down evenly (see fit()),
+       so nothing gets squished. -->
+  <main id="fit" class="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 px-4 py-8">
     <header class="flex flex-col items-center text-center">
       <div class="logo-lockup h-8 text-white" role="img" aria-label="KMVT 15 Silicon Valley Community Media"></div>
       <p id="location" class="mt-6 font-heading text-lg font-bold text-white/80">&nbsp;</p>
@@ -26,7 +28,7 @@
 
     <!-- Nobody is checked in (or another operator is joining): PIN pad. -->
     <section id="pin-view" class="hidden space-y-4">
-      <p id="pin-prompt" class="text-center text-white/80">Enter your PIN to check in</p>
+      <p id="pin-prompt" class="flex h-8 items-center justify-center text-center text-white/80">Enter your PIN to check in</p>
       <div class="flex h-14 items-center justify-center gap-3 rounded-lg bg-white/10" id="pin-dots"></div>
       <div id="keypad" class="grid grid-cols-3 gap-3">
         <button data-key="1" class="key">1</button>
@@ -61,6 +63,7 @@
     let pin = '';
     let busy = false;
     let errorTimer;
+    let pinError = '';   // shown in place of the PIN prompt
     let socket;
     let retries = 0;
     let gone = false;     // the link was deleted or replaced
@@ -90,12 +93,25 @@
 
     // ---------- Rendering ----------
 
+    // When the page is taller than the window, scale all of it down evenly so it fits without
+    // scrolling and every button keeps its shape.
+    function fit() {
+      const el = $('fit');
+      el.style.zoom = '';
+      el.style.minHeight = '';
+      const scale = Math.min(1, innerHeight / el.scrollHeight);
+      if (scale < 1) {
+        el.style.zoom = scale;
+        el.style.minHeight = `${innerHeight / scale}px`; // still fill (and centre in) the window
+      }
+    }
+
     function render() {
       const pinMode = here.length === 0 || joining;
       $('pin-view').classList.toggle('hidden', !pinMode);
       $('here-view').classList.toggle('hidden', pinMode);
       $('cancel-pin').classList.toggle('hidden', here.length === 0);
-      $('pin-prompt').textContent = here.length ? 'Enter your PIN to check in as well' : 'Enter your PIN to check in';
+      renderPrompt();
 
       const list = $('here-list');
       list.innerHTML = '';
@@ -121,6 +137,7 @@
         list.append(card);
       }
       renderPin();
+      fit();
     }
 
     function renderPin() {
@@ -131,16 +148,39 @@
     }
 
     // Errors show under the page for a few seconds; nothing needs tapping away.
+    // On the PIN pad, errors replace the prompt line, which has a fixed height, so the page
+    // doesn't move or rescale. Elsewhere they show below.
+    function renderPrompt() {
+      const el = $('pin-prompt');
+      if (pinError) {
+        el.innerHTML = '<span class="rounded bg-accent-red px-3 py-1 font-heading text-sm font-bold whitespace-nowrap text-white"></span>';
+        el.firstChild.textContent = pinError;
+      } else {
+        el.textContent = here.length ? 'Enter your PIN to check in as well' : 'Enter your PIN to check in';
+      }
+    }
+
     function showError(text) {
-      $('error').textContent = text;
-      $('error').classList.remove('hidden');
+      if (!$('pin-view').classList.contains('hidden')) {
+        pinError = text;
+        renderPrompt();
+      } else {
+        $('error').textContent = text;
+        $('error').classList.remove('hidden');
+        fit();
+      }
       clearTimeout(errorTimer);
       errorTimer = setTimeout(hideError, 5000);
     }
 
     function hideError() {
       clearTimeout(errorTimer);
-      $('error').classList.add('hidden');
+      pinError = '';
+      renderPrompt();
+      if (!$('error').classList.contains('hidden')) {
+        $('error').classList.add('hidden');
+        fit();
+      }
     }
 
     // ---------- Check-out confirmation ----------
@@ -292,6 +332,8 @@
     }
     connectLive();
 
+    addEventListener('resize', fit);
+    document.fonts.ready.then(fit);
     tick();
     setInterval(tick, 1000);
     loadState();
