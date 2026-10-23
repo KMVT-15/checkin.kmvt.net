@@ -121,16 +121,16 @@ async function attempt(fn) {
 }
 
 // A modal in the site's style, used instead of the browser's confirm() and prompt().
-// With `value` it asks for text and resolves to it; otherwise it resolves to true.
-// Cancel, Escape or clicking outside resolves to null.
-function modal({ title, message = '', value = null, confirmLabel = 'OK', danger = false }) {
+// With `value` it asks for text and resolves to it (`optional` allows it blank); otherwise it
+// resolves to true. Cancel, Escape or clicking outside resolves to null.
+function modal({ title, message = '', value = null, optional = false, placeholder = '', confirmLabel = 'OK', danger = false }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'dialog';
   dialog.innerHTML = `
     <form class="space-y-4 p-6">
       <h2 class="section-title"></h2>
       ${message ? '<p class="message"></p>' : ''}
-      ${value !== null ? '<input class="input" name="value" required autocomplete="off">' : ''}
+      ${value !== null ? `<input class="input" name="value" ${optional ? '' : 'required'} autocomplete="off">` : ''}
       <div class="flex justify-end gap-2">
         <button type="button" class="btn" data-cancel>Cancel</button>
         <button type="submit" class="btn ${danger ? 'border-accent-red bg-accent-red text-white hover:bg-accent-red hover:brightness-110' : 'btn-primary'}"></button>
@@ -140,7 +140,7 @@ function modal({ title, message = '', value = null, confirmLabel = 'OK', danger 
   if (message) dialog.querySelector('.message').textContent = message;
   dialog.querySelector('[type="submit"]').textContent = confirmLabel;
   const form = dialog.querySelector('form');
-  if (value !== null) form.elements.value.value = value;
+  if (value !== null) Object.assign(form.elements.value, { value, placeholder });
   document.body.append(dialog);
 
   return new Promise((resolve) => {
@@ -200,6 +200,7 @@ setInterval(() => {
 function renderNav() {
   const links = [
     ['/', 'Dashboard'],
+    ['/calendar', 'Calendar'],
     ['/operators', 'Operators'],
     ['/locations', 'Locations'],
     ['/log', 'Log'],

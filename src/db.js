@@ -72,6 +72,27 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS events_location_ip_type ON events(location_id, ip, type, at);
 `);
 
+// Manual changes to calendar meetings, kept across calendar refreshes. `event_key` is the event's
+// key from calendar.js. NULL means "as the calendar says".
+db.exec(`
+  CREATE TABLE IF NOT EXISTS calendar_overrides (
+    event_key TEXT PRIMARY KEY,
+    location TEXT,     -- a location id, or '' for no location
+    operators TEXT,    -- JSON array of operator ids ([] = nobody)
+    updated_at TEXT NOT NULL
+  );
+`);
+
+// Columns added after the first release; existing databases get them on startup.
+function addColumn(table, column, definition) {
+  const exists = db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+  if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+// Comma-separated names this operator goes by in calendar events, e.g. "AJ".
+addColumn('operators', 'calendar_names', "TEXT NOT NULL DEFAULT ''");
+// Comma-separated words that mark a calendar meeting as being at this location, e.g. "MVCC, 500 Castro".
+addColumn('locations', 'calendar_match', "TEXT NOT NULL DEFAULT ''");
+
 const now = () => new Date().toISOString();
 const newToken = () => randomBytes(16).toString('base64url');
 
@@ -91,7 +112,7 @@ function tx(fn) {
 
 export function listOperators() {
   return db.prepare(`
-    SELECT o.id, o.first_name, o.last_name, o.pin, o.phone, o.created_at,
+    SELECT o.id, o.first_name, o.last_name, o.pin, o.phone, o.calendar_names, o.created_at,
       (SELECT l.name FROM checkins s JOIN locations l ON l.id = s.location_id
         WHERE s.operator_id = o.id AND s.out_at IS NULL) AS checked_in_location,
       (SELECT MAX(s.in_at) FROM checkins s WHERE s.operator_id = o.id) AS last_checkin_at
@@ -109,18 +130,18 @@ export function findOperatorByPin(pin) {
   return db.prepare('SELECT * FROM operators WHERE pin = ? AND deleted_at IS NULL').get(pin);
 }
 
-export function createOperator({ first_name, last_name, pin, phone }) {
+export function createOperator({ first_name, last_name, pin, phone, calendar_names }) {
   const { lastInsertRowid } = db.prepare(`
-    INSERT INTO operators (first_name, last_name, pin, phone, created_at) VALUES (?, ?, ?, ?, ?)
-  `).run(first_name, last_name, pin, phone, now());
+    INSERT INTO operators (first_name, last_name, pin, phone, calendar_names, created_at) VALUES (?, ?, ?, ?, ?, ?)
+  `).run(first_name, last_name, pin, phone, calendar_names, now());
   return getOperator(lastInsertRowid);
 }
 
-export function updateOperator(id, { first_name, last_name, pin, phone }) {
+export function updateOperator(id, { first_name, last_name, pin, phone, calendar_names }) {
   const { changes } = db.prepare(`
-    UPDATE operators SET first_name = ?, last_name = ?, pin = ?, phone = ?
+    UPDATE operators SET first_name = ?, last_name = ?, pin = ?, phone = ?, calendar_names = ?
     WHERE id = ? AND deleted_at IS NULL
-  `).run(first_name, last_name, pin, phone, id);
+  `).run(first_name, last_name, pin, phone, calendar_names, id);
   return changes > 0;
 }
 
@@ -138,7 +159,7 @@ export function deleteOperator(id) {
 
 export function listLocations() {
   const locations = db.prepare(`
-    SELECT l.id, l.name, l.token, l.created_at,
+    SELECT l.id, l.name, l.token, l.calendar_match, l.created_at,
       (SELECT COUNT(*) FROM checkins s WHERE s.location_id = l.id AND s.out_at IS NULL) AS open_count
     FROM locations l
     WHERE l.deleted_at IS NULL
@@ -169,6 +190,38 @@ export function createLocation(name) {
     INSERT INTO locations (name, token, created_at) VALUES (?, ?, ?)
   `).run(name, newToken(), now());
   return getLocation(lastInsertRowid);
+}
+
+export function setLocationCalendarMatch(id, words) {
+  const { changes } = db.prepare(`
+    UPDATE locations SET calendar_match = ? WHERE id = ? AND deleted_at IS NULL
+  `).run(words, id);
+  return changes > 0;
+}
+
+export function calendarOverrides() {
+  const rows = db.prepare('SELECT event_key, location, operators FROM calendar_overrides').all();
+  return new Map(rows.map((r) => [r.event_key, {
+    location: r.location,
+    operators: r.operators === null ? null : JSON.parse(r.operators),
+  }]));
+}
+
+export function setCalendarOverride(eventKey, { location, operators }) {
+  if (location === null && operators === null) {
+    db.prepare('DELETE FROM calendar_overrides WHERE event_key = ?').run(eventKey);
+    return;
+  }
+  db.prepare(`
+    INSERT INTO calendar_overrides (event_key, location, operators, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (event_key) DO UPDATE SET location = excluded.location, operators = excluded.operators,
+      updated_at = excluded.updated_at
+  `).run(eventKey, location, operators === null ? null : JSON.stringify(operators), now());
+}
+
+// What the calendar needs to place meetings.
+export function locationsForCalendar() {
+  return db.prepare('SELECT id, name, calendar_match FROM locations WHERE deleted_at IS NULL').all();
 }
 
 export function renameLocation(id, name) {

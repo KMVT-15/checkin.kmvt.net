@@ -5,6 +5,7 @@ import { createPublicApp } from './src/public-app.js';
 import { createAdminApp } from './src/admin-app.js';
 import { findLocationByToken } from './src/db.js';
 import * as live from './src/live.js';
+import { startCalendarSync } from './src/calendar.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
@@ -43,3 +44,5 @@ live.attach(publicServer, (req) => {
   return (token && findLocationByToken(token)?.id) || undefined;
 });
 live.attach(adminServer, (req) => (req.url === '/api/live' ? null : undefined));
+
+startCalendarSync();

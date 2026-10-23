@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calendar · Control Room Check-in</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="min-h-screen bg-white">
+  <div id="nav"></div>
+
+  <main class="mx-auto max-w-6xl space-y-6 px-4 py-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="eyebrow">Control Room Check-in</p>
+        <h1 class="page-title">Calendar</h1>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div id="views" class="inline-flex gap-1 rounded-lg bg-card p-1">
+          <button data-view="calendar" class="tab">Calendar</button>
+          <button data-view="list" class="tab">List</button>
+        </div>
+        <button id="prev" class="btn" aria-label="Previous">‹</button>
+        <button id="today" class="btn">Today</button>
+        <button id="next" class="btn" aria-label="Next">›</button>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <h2 id="period" class="section-title"></h2>
+      <p id="sync" class="text-sm text-muted"></p>
+    </div>
+
+    <div id="notice"></div>
+    <div id="days" class="space-y-6"></div>
+  </main>
+
+  <dialog id="override" class="dialog">
+    <form id="override-form" class="space-y-4 p-6">
+      <div>
+        <h2 class="section-title">Edit production</h2>
+        <p id="ov-what" class="text-sm text-muted"></p>
+      </div>
+      <div>
+        <label class="label" for="ov-location">Location</label>
+        <select class="input" id="ov-location" name="location"></select>
+      </div>
+      <div>
+        <p class="label">Operators</p>
+        <label class="flex items-start gap-2 py-1 text-sm"><input type="radio" name="opmode" value="auto" class="mt-1 accent-kmvt-purple"> <span id="ov-auto-people"></span></label>
+        <label class="flex items-center gap-2 py-1 text-sm"><input type="radio" name="opmode" value="set" class="accent-kmvt-purple"> Choose operators:</label>
+        <div id="ov-operators" class="mt-1 grid max-h-56 grid-cols-2 gap-x-3 gap-y-1 overflow-y-auto rounded border border-rule p-2 text-sm"></div>
+      </div>
+      <p id="ov-error" class="hidden text-sm text-accent-red"></p>
+      <div class="flex gap-2">
+        <button type="button" id="ov-reset" class="btn">Reset to calendar</button>
+        <button type="button" id="ov-cancel" class="btn ml-auto">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/admin.js"></script>
+  <script>
+    const DAY = 86400000;
+    const params = new URLSearchParams(location.search);
+    // The month grid is the default; the list shows one week at a time. `anchor` is any day in the
+    // shown month or week.
+    let view = params.get('view') === 'list' ? 'list' : 'calendar';
+    let anchor = params.get('date') ? new Date(params.get('date') + 'T00:00') : new Date();
+    let shownEvents = [];
+    let allOperators = [];
+    let allLocations = [];
+
+    function mondayOf(date) {
+      const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      return d;
+    }
+    const addDays = (date, n) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + n);
+    const dateKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+    // [first day shown, day after the last]
+    function range() {
+      if (view === 'list') return [mondayOf(anchor), addDays(mondayOf(anchor), 7)];
+      const last = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
+      return [mondayOf(new Date(anchor.getFullYear(), anchor.getMonth(), 1)), addDays(mondayOf(last), 7)];
+    }
+
+    function step(direction) {
+      anchor = view === 'list'
+        ? addDays(anchor, 7 * direction)
+        : new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
+      load();
+    }
+
+    function remember() {
+      const q = new URLSearchParams();
+      if (view === 'list') q.set('view', 'list');
+      const [start, end] = range();
+      const now = new Date();
+      if (now < start || now >= end) q.set('date', dateKey(anchor));
+      history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : ''));
+    }
+
+    // ---------- Pieces ----------
+
+    function personChip(p) {
+      const role = p.trainee ? ' <span class="font-normal opacity-80">· training</span>' : '';
+      if (p.operator) return `<span class="badge bg-tint-green text-accent-green">${esc(p.operator.name)}${role}</span>`;
+      if (p.problem === 'ambiguous') {
+        return `<span class="badge bg-tint-yellow text-accent-yellow" title="More than one operator matches “${esc(p.name)}”. Set nicknames on the Operators page, or edit this production.">${esc(p.name)}?${role}</span>`;
+      }
+      return `<span class="badge bg-tint-red text-accent-red" title="No operator goes by “${esc(p.name)}”. Add it as a nickname on the Operators page, or edit this production.">${esc(p.name)}?${role}</span>`;
+    }
+
+    function productionRow(e) {
+      const m = e.production;
+      const people = m.people.length
+        ? m.people.map(personChip).join(' ')
+        : '<span class="badge bg-tint-gray text-accent-gray">Unassigned</span>';
+      const place = m.location
+        ? `<span class="badge bg-tint-purple text-kmvt-purple">${esc(m.location.name)}</span>`
+        : '<span class="badge bg-tint-gray text-accent-gray" title="No location matches this production. Set calendar matching on the Locations page.">No location</span>';
+      return `
+        <div class="flex flex-wrap items-start gap-x-6 gap-y-2 px-4 py-3 ${e.cancelled ? 'opacity-50' : ''}">
+          <div class="w-24 shrink-0">
+            <p class="font-heading text-xl font-extrabold tabular-nums">${fmtTime(m.callAt)}</p>
+            <p class="text-xs text-muted">${m.startAt ? `Starts ${fmtTime(m.startAt)}` : 'Call time'}</p>
+          </div>
+          <div class="min-w-56 flex-1">
+            <p class="font-heading font-bold ${e.cancelled ? 'line-through' : ''}">${esc(m.title)}</p>
+            <p class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+              <span class="font-heading font-bold">${esc(m.body)}</span> ${place}
+              ${e.cancelled ? '<span class="badge bg-tint-red text-accent-red">Cancelled</span>' : ''}
+              ${m.overridden.location || m.overridden.people ? '<span class="badge bg-tint-purple text-kmvt-purple" title="Location or operators set by hand">Edited</span>' : ''}
+              ${m.titleCallTime ? `<span class="badge bg-tint-yellow text-accent-yellow" title="The event sits at ${fmtTime(m.callAt)} in Google Calendar, but its title says the call time is ${m.titleCallTime}.">Title says call ${m.titleCallTime}</span>` : ''}
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 sm:max-w-xs sm:justify-end">
+            ${people}
+            <button class="btn btn-sm" data-edit="${esc(e.key)}">Edit</button>
+          </div>
+        </div>`;
+    }
+
+    // A production in the month grid: call time, body and who's going. Click to edit.
+    function productionChip(e) {
+      const m = e.production;
+      const tone = e.cancelled ? 'border-zinc-300 bg-tint-gray text-accent-gray line-through'
+        : !m.people.length ? 'border-zinc-300 bg-tint-gray'
+        : m.people.some((p) => !p.operator) ? 'border-accent-red bg-tint-red'
+        : 'border-kmvt-green bg-tint-green';
+      const who = m.people.length
+        ? m.people.map((p) => (p.operator ? p.operator.name : `${p.name}?`)).join(', ')
+        : 'Unassigned';
+      const tip = [m.title, m.location ? m.location.name : 'No location',
+        `Call ${fmtTime(m.callAt)}${m.startAt ? `, starts ${fmtTime(m.startAt)}` : ''}`, who].join('\n');
+      return `
+        <button data-edit="${esc(e.key)}" title="${esc(tip)}"
+          class="block w-full rounded border-l-[3px] px-1.5 py-1 text-left text-xs leading-snug text-ink hover:brightness-95 ${tone}">
+          <span class="font-heading font-bold tabular-nums">${fmtTime(m.callAt)}</span>
+          <span class="font-heading font-bold">${esc(m.body)}</span>
+          <span class="block truncate text-muted">${esc(who)}</span>
+        </button>`;
+    }
+
+    function monthGrid(events, start, end) {
+      const today = dateKey(new Date());
+      const days = [];
+      for (let d = start; d < end; d = addDays(d, 1)) days.push(d);
+      const cells = days.map((day) => {
+        const key = dateKey(day);
+        const inMonth = day.getMonth() === anchor.getMonth();
+        const number = key === today
+          ? `<span class="inline-grid size-6 place-items-center rounded-full bg-kmvt-purple text-white">${day.getDate()}</span>`
+          : `<span class="${inMonth ? '' : 'text-muted'}">${day.getDate()}</span>`;
+        const chips = events.filter((e) => dateKey(new Date(e.start)) === key).map(productionChip).join('');
+        return `
+          <div class="min-h-28 border-r border-b border-rule/60 p-1.5 [&:nth-child(7n)]:border-r-0 ${inMonth ? '' : 'bg-card/60'}">
+            <p class="mb-1 flex justify-end font-heading text-xs font-bold">${number}</p>
+            <div class="space-y-1">${chips}</div>
+          </div>`;
+      }).join('');
+      const weekdays = days.slice(0, 7).map((d) => `<div class="px-2 py-1.5 font-heading text-xs font-bold text-muted">${d.toLocaleDateString([], { weekday: 'short' })}</div>`).join('');
+      return `
+        <div class="overflow-x-auto">
+          <div class="panel min-w-[44rem] overflow-hidden">
+            <div class="grid grid-cols-7 border-b border-rule bg-card">${weekdays}</div>
+            <div class="grid grid-cols-7">${cells}</div>
+          </div>
+        </div>`;
+    }
+
+    function weekList(events, start) {
+      const today = dateKey(new Date());
+      return Array.from({ length: 7 }, (_, i) => {
+        const day = addDays(start, i);
+        const key = dateKey(day);
+        const todays = events.filter((e) => dateKey(new Date(e.start)) === key);
+        return `
+          <section>
+            <h3 class="mb-2 flex items-center gap-2 font-heading font-extrabold ${key < today ? 'text-muted' : ''}">
+              ${day.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}
+              ${key === today ? '<span class="badge bg-kmvt-purple text-white">Today</span>' : ''}
+            </h3>
+            ${todays.length
+              ? `<div class="panel divide-y divide-rule/60">${todays.map(productionRow).join('')}</div>`
+              : '<p class="text-sm text-muted">No productions</p>'}
+          </section>`;
+      }).join('');
+    }
+
+    function noticeHtml(data) {
+      if (!data.configured) {
+        return `<div class="card p-4 text-sm">The calendar isn't connected. Set <code class="font-mono">CALENDAR_ICS_URL</code> in the server's <code class="font-mono">.env</code> to the operations calendar's iCal address and restart the server.</div>`;
+      }
+      const lines = [];
+      if (data.error) lines.push(`<p class="text-accent-red"><strong>Couldn't read the calendar:</strong> ${esc(data.error)}. Showing what was last fetched.</p>`);
+      const names = (list) => list.map((n) => `<strong>${esc(n.name)}</strong> (${n.count})`).join(', ');
+      const p = data.problems;
+      if (p.unknownNames.length) lines.push(`<p>Names in upcoming productions that aren't operators: ${names(p.unknownNames)}. Add them as an operator or as a nickname on the <a class="underline" href="/operators">Operators</a> page, or edit the productions.</p>`);
+      if (p.ambiguousNames.length) lines.push(`<p>Names that match more than one operator: ${names(p.ambiguousNames)}. Give the others a nickname on the <a class="underline" href="/operators">Operators</a> page, or edit the productions.</p>`);
+      if (p.unplaced.length) lines.push(`<p>Upcoming productions with no location: ${names(p.unplaced)}. Set calendar matching on the <a class="underline" href="/locations">Locations</a> page if they belong to one.</p>`);
+      return lines.length ? `<div class="card space-y-2 border-accent-yellow/40 bg-tint-yellow p-4 text-sm">${lines.join('')}</div>` : '';
+    }
+
+    function syncedText(iso) {
+      if (!iso) return 'Not synced yet';
+      const mins = Math.floor((Date.now() - new Date(iso)) / 60000);
+      return `Synced from Google Calendar ${mins < 1 ? 'just now' : `${mins} min ago`}`;
+    }
+
+    // ---------- Page ----------
+
+    async function load() {
+      remember();
+      for (const btn of document.querySelectorAll('[data-view]')) {
+        btn.className = `rounded px-3 py-1 font-heading text-sm font-bold ${btn.dataset.view === view ? 'bg-white text-kmvt-purple shadow-sm' : 'text-muted hover:text-ink'}`;
+      }
+      const [start, end] = range();
+      const lastDay = addDays(end, -1);
+      document.getElementById('period').textContent = view === 'calendar'
+        ? anchor.toLocaleDateString([], { month: 'long', year: 'numeric' })
+        : `${start.toLocaleDateString([], { month: 'long', day: 'numeric' })} – ${lastDay.toLocaleDateString([], start.getMonth() === lastDay.getMonth() ? { day: 'numeric' } : { month: 'long', day: 'numeric' })}`;
+
+      const data = await attempt(() => api(`/calendar?from=${start.toISOString()}&to=${end.toISOString()}`));
+      if (!data) return;
+      document.getElementById('notice').innerHTML = noticeHtml(data);
+      document.getElementById('sync').innerHTML = data.configured
+        ? `${esc(syncedText(data.syncedAt))} · <button id="refresh" class="underline hover:text-ink">Refresh</button>`
+        : '';
+
+      shownEvents = data.events;
+      [allOperators, allLocations] = await Promise.all([api('/operators'), api('/locations')]);
+      document.getElementById('days').innerHTML = view === 'calendar' ? monthGrid(data.events, start, end) : weekList(data.events, start);
+    }
+
+    document.getElementById('prev').addEventListener('click', () => step(-1));
+    document.getElementById('next').addEventListener('click', () => step(1));
+    document.getElementById('today').addEventListener('click', () => { anchor = new Date(); load(); });
+    document.getElementById('views').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-view]');
+      if (btn) { view = btn.dataset.view; load(); }
+    });
+    document.getElementById('sync').addEventListener('click', async (e) => {
+      if (!e.target.closest('#refresh')) return;
+      e.target.textContent = 'Refreshing…';
+      await attempt(() => api('/calendar/refresh', 'POST'));
+      load();
+    });
+
+    // ---------- Editing a production by hand ----------
+
+    const dialog = document.getElementById('override');
+    const overrideForm = document.getElementById('override-form');
+    let editing = null;
+
+    function openEditor(event) {
+      editing = event;
+      const m = event.production;
+      document.getElementById('ov-what').textContent = `${m.title} · ${fmtDateTime(m.callAt)}`;
+      document.getElementById('ov-error').classList.add('hidden');
+
+      const autoName = m.auto.location ? m.auto.location.name : 'no match';
+      document.getElementById('ov-location').innerHTML = [
+        `<option value="auto">From the calendar (${esc(autoName)})</option>`,
+        ...allLocations.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`),
+        '<option value="none">No location</option>',
+      ].join('');
+      overrideForm.elements.location.value = !m.overridden.location ? 'auto' : (m.location ? String(m.location.id) : 'none');
+
+      const autoPeople = m.auto.people.length
+        ? m.auto.people.map((p) => (p.operator ? p.operator.name : `${p.name}?`) + (p.trainee ? ' (training)' : '')).join(', ')
+        : 'Unassigned';
+      document.getElementById('ov-auto-people').textContent = `From the calendar: ${autoPeople}`;
+      const chosen = new Set((m.overridden.people ? m.people : m.auto.people).filter((p) => p.operator).map((p) => p.operator.id));
+      document.getElementById('ov-operators').innerHTML = allOperators.map((op) => `
+        <label class="flex items-center gap-2">
+          <input type="checkbox" name="op" value="${op.id}" class="accent-kmvt-purple" ${chosen.has(op.id) ? 'checked' : ''}>
+          ${esc(fullName(op))}
+        </label>`).join('');
+      overrideForm.elements.opmode.value = m.overridden.people ? 'set' : 'auto';
+      dialog.showModal();
+    }
+
+    async function saveOverride(body) {
+      try {
+        await api('/calendar/overrides', 'PUT', { key: editing.key, ...body });
+        dialog.close();
+      } catch (err) {
+        const el = document.getElementById('ov-error');
+        el.textContent = err.message;
+        el.classList.remove('hidden');
+      }
+    }
+
+    // Ticking an operator means choosing them by hand.
+    document.getElementById('ov-operators').addEventListener('change', () => { overrideForm.elements.opmode.value = 'set'; });
+    overrideForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ids = [...overrideForm.querySelectorAll('input[name="op"]:checked')].map((c) => Number(c.value));
+      saveOverride({
+        location: overrideForm.elements.location.value,
+        operators: overrideForm.elements.opmode.value === 'set' ? ids : 'auto',
+      });
+    });
+    document.getElementById('ov-reset').addEventListener('click', () => saveOverride({ location: 'auto', operators: 'auto' }));
+    document.getElementById('ov-cancel').addEventListener('click', () => dialog.close());
+    document.getElementById('days').addEventListener('click', (e) => {
+      const key = e.target.closest('[data-edit]')?.dataset.edit;
+      if (key) openEditor(shownEvents.find((ev) => ev.key === key));
+    });
+
+    live(load);
+  </script>
+</body>
+</html>

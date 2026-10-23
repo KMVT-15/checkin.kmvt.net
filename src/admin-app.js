@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'node:path';
 import * as db from './db.js';
 import * as live from './live.js';
+import * as calendar from './calendar.js';
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -20,10 +21,16 @@ function operatorInput(body) {
     last_name: String(body.last_name ?? '').trim(),
     phone: String(body.phone ?? '').trim(),
     pin: String(body.pin ?? '').trim(),
+    calendar_names: commaList(body.calendar_names),
   };
   if (!input.first_name) throw bad('First name is required.');
   if (!/^\d{4,8}$/.test(input.pin)) throw bad('PIN must be 4 to 8 digits.');
   return input;
+}
+
+// " AJ,Anthony , " -> "AJ, Anthony"
+function commaList(value) {
+  return String(value ?? '').split(',').map((s) => s.trim()).filter(Boolean).join(', ');
 }
 
 function locationName(body) {
@@ -111,6 +118,46 @@ export function createAdminApp({ root, publicBaseUrl }) {
 
   app.put('/api/locations/:id', (req, res) => {
     if (!db.renameLocation(Number(req.params.id), locationName(req.body))) throw notFound();
+    res.json({ ok: true });
+  });
+
+  app.put('/api/locations/:id/calendar', (req, res) => {
+    if (!db.setLocationCalendarMatch(Number(req.params.id), commaList(req.body.calendar_match))) throw notFound();
+    res.json({ ok: true });
+  });
+
+  // Calendar meetings between `from` and `to` (ISO timestamps), with operators and locations matched.
+  app.get('/api/calendar', (req, res) => {
+    const from = new Date(req.query.from || Date.now());
+    const to = new Date(req.query.to || from.getTime() + 14 * 86400000);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) throw bad('Invalid date range.');
+    res.json(calendar.calendarView(from, to));
+  });
+
+  // Set a meeting's location and operators by hand. Each is "auto" (as the calendar says),
+  // or for location a location id or "none", and for operators a list of operator ids.
+  app.put('/api/calendar/overrides', (req, res) => {
+    const key = String(req.body.key ?? '');
+    if (!key) throw bad('Missing event key.');
+    const { location = 'auto', operators = 'auto' } = req.body;
+    let storedLocation = null;
+    if (location === 'none') storedLocation = '';
+    else if (location !== 'auto') {
+      if (!db.getLocation(Number(location))) throw bad('That location no longer exists.');
+      storedLocation = String(Number(location));
+    }
+    let storedOperators = null;
+    if (operators !== 'auto') {
+      if (!Array.isArray(operators)) throw bad('Operators must be a list.');
+      storedOperators = [...new Set(operators.map(Number))];
+      if (storedOperators.some((id) => !db.getOperator(id))) throw bad('An operator no longer exists.');
+    }
+    db.setCalendarOverride(key, { location: storedLocation, operators: storedOperators });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/calendar/refresh', async (req, res) => {
+    await calendar.sync();
     res.json({ ok: true });
   });
 

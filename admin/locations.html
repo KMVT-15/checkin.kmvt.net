@@ -66,6 +66,15 @@
                 </div>
               </div>
               <div>
+                <p class="label">Calendar meetings</p>
+                <div class="flex flex-wrap items-center gap-2 text-sm">
+                  ${loc.calendar_match
+                    ? `<span>Meetings mentioning <strong>${esc(loc.calendar_match)}</strong></span>`
+                    : `<span class="text-muted">Automatic: meetings whose address or title mentions “${esc(loc.name)}”</span>`}
+                  <button class="btn btn-sm" data-calendar="${loc.id}">Change</button>
+                </div>
+              </div>
+              <div>
                 <p class="label">IP addresses used here</p>
                 ${knownIps(loc)}
               </div>
@@ -101,11 +110,20 @@
     document.getElementById('list').addEventListener('click', async (e) => {
       const target = e.target.closest('button');
       if (!target) return;
-      const { rename, regenerate, copy: copyId } = target.dataset;
+      const { rename, regenerate, copy: copyId, calendar } = target.dataset;
       const deleteId = target.dataset.delete;
-      const loc = locations.find((l) => l.id === Number(rename || regenerate || deleteId || copyId));
+      const loc = locations.find((l) => l.id === Number(rename || regenerate || deleteId || copyId || calendar));
 
       if (copyId) return copy(copyId, target);
+      if (calendar) {
+        const words = await modal({
+          title: `Calendar meetings for ${loc.name}`,
+          message: `Words that mark a calendar meeting as being here, such as a body code or street address, separated by commas. Leave blank to match meetings whose address or title mentions “${loc.name}”.`,
+          value: loc.calendar_match, optional: true, placeholder: 'e.g. MVCC, MVEPC, 500 Castro St', confirmLabel: 'Save',
+        });
+        if (words === null) return;
+        await attempt(() => api(`/locations/${calendar}/calendar`, 'PUT', { calendar_match: words }));
+      }
       if (rename) {
         const name = await modal({ title: 'Rename location', value: loc.name, confirmLabel: 'Save' });
         if (!name || name === loc.name) return;

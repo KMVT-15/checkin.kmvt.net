@@ -51,6 +51,11 @@
         <input class="input" id="phone" name="phone" type="tel" autocomplete="off">
       </div>
       <div>
+        <label class="label" for="calendar_names">Nicknames (optional)</label>
+        <input class="input" id="calendar_names" name="calendar_names" placeholder="e.g. AJ" autocomplete="off">
+        <p class="mt-1 text-xs text-muted">Other names the operations calendar uses for them. Separate several with commas.</p>
+      </div>
+      <div>
         <label class="label" for="pin">PIN (4–8 digits, unique to this operator)</label>
         <div class="flex gap-2">
           <input class="input font-mono" id="pin" name="pin" required inputmode="numeric" pattern="\d{4,8}" maxlength="8" autocomplete="off">
@@ -77,7 +82,7 @@
       document.getElementById('rows').innerHTML = operators.length
         ? operators.map((op) => `
             <tr>
-              <td class="font-heading font-bold">${esc(fullName(op))}</td>
+              <td><span class="font-heading font-bold">${esc(fullName(op))}</span>${op.calendar_names ? `<div class="text-xs text-muted">Nicknames: ${esc(op.calendar_names)}</div>` : ''}</td>
               <td class="font-mono">${showPins.checked ? esc(op.pin) : '••••'}</td>
               <td class="whitespace-nowrap">${phoneLink(op.phone)}</td>
               <td>${op.checked_in_location
@@ -99,7 +104,7 @@
     function openDialog(op) {
       editingId = op?.id ?? null;
       document.getElementById('dialog-title').textContent = op ? 'Edit operator' : 'Add operator';
-      for (const field of ['first_name', 'last_name', 'phone', 'pin']) form.elements[field].value = op?.[field] ?? '';
+      for (const field of ['first_name', 'last_name', 'phone', 'calendar_names', 'pin']) form.elements[field].value = op?.[field] ?? '';
       document.getElementById('form-error').classList.add('hidden');
       dialog.showModal();
     }

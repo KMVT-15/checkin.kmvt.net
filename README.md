@@ -41,6 +41,9 @@ While working on the pages, run `npm run watch:css` and `npm run dev` together.
 - `ADMIN_HOST`: keep `127.0.0.1` and run `tailscale serve --bg 3001`, or set it to this machine's
   Tailscale IP (`100.x.y.z`). Don't set it to `0.0.0.0` on an internet-facing machine.
 - `DB_PATH`: SQLite file, `data/tracker.db` by default. Back this file up.
+- `CALENDAR_ICS_URL`: the operations Google Calendar's public iCal feed, for the Calendar page:
+  `https://calendar.google.com/calendar/ical/<calendar id>/public/basic.ics`, where the calendar ID
+  is the `src=` part of its embed link. Leave unset to turn the Calendar page off.
 
 ## How it behaves
 
@@ -70,6 +73,24 @@ Locations page lists the IPs each location has used.
 - Locations: the check-in URL for each, with Copy and "New URL" (the old URL stops working).
 - Log: the latest 500 check-ins, filterable by operator and location. Edit (or delete) any of them,
   add one by hand, and export what's shown to CSV.
+
+**Calendar** (admin): productions from the operations Google Calendar, refreshed every 5 minutes,
+as a month grid or a week list.
+- A production is any event with a call time and a start time, in its title (council meetings,
+  e.g. `MVCC - Call Time 5:30 PM | Start Time 6:30 PM - Aubrey`) or its description (other shoots).
+  Everything else on the calendar is ignored. The event's time in Google is the call time; the start
+  time comes from the text. If the text's call time disagrees, it's flagged "Title says call …".
+- Whoever is named after the last " - " in the title is assigned (`William & Moses Training` is
+  William, with Moses training; `TBD` is unassigned). A name matches an operator's full name, then
+  first name (when several share it, the one without nicknames), then nicknames set on the Operators
+  page. Names matching nobody, or more than one operator, are listed at the top of the page.
+- A location with calendar keywords (set on the Locations page, e.g. its street address) gets the
+  productions mentioning them. Locations without keywords match by name in the production's address;
+  the longest match wins, so "Los Altos Hills" beats "Los Altos".
+- Any production's location and operators can be set by hand with Edit; that's kept across
+  refreshes (in the `calendar_overrides` table) until reset.
+- Repeating events, skipped dates and one-off changes are expanded with ical.js. The calendar
+  itself isn't stored in the database.
 
 **Live updates**: every page, admin and check-in, updates on its own the moment anything changes,
 over a WebSocket (`/api/live` and `/c/<secret>/live`) that reconnects by itself if dropped.
