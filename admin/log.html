@@ -21,7 +21,7 @@
         <select class="input w-48" id="f-operator" aria-label="Operator"><option value="">All operators</option></select>
         <select class="input w-48" id="f-location" aria-label="Location"><option value="">All locations</option></select>
         <button id="add" class="btn">Add check-in</button>
-        <button id="export" class="btn">Export CSV</button>
+        <button id="export" class="btn">Export</button>
       </div>
     </div>
 
@@ -79,7 +79,7 @@
     const deleted = (flag) => (flag ? ' <span class="text-xs text-muted">(deleted)</span>' : '');
 
     function checkedOut(c) {
-      if (!c.out_at) return '<span class="badge bg-tint-green text-accent-green">Here now</span>';
+      if (!c.out_at) return '<span class="text-muted" title="Still checked in">—</span>';
       const guess = c.out_by === 'auto' && !c.edited_at
         ? ' <span class="badge bg-tint-yellow text-accent-yellow" title="They never checked out. This was closed when they next checked in somewhere else, so the time is a guess. Edit it to fix.">Didn\'t check out</span>'
         : '';

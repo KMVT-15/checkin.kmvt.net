@@ -58,7 +58,7 @@ the PIN pad back for the rare second operator. Unknown URLs get a plain 404.
   recorded in the database's `events` table but not shown in the admin.
 
 **IP tracking**: every check-in and check-out records the IP and browser. Nothing is blocked by
-IP. One from an IP that has never been used at that location before gets a "new IP" badge, and the
+IP. One from an IP that has never been used at that location before gets a "New" badge, and the
 Locations page lists the IPs each location has used.
 
 **Admin**

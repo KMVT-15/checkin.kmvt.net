@@ -82,7 +82,7 @@ function ipCell(ip, isNew, userAgent) {
   if (!ip) return '<span class="text-muted">—</span>';
   const title = userAgent ? ` title="${esc(userAgent)}"` : '';
   const flag = isNew
-    ? ' <span class="badge bg-tint-yellow text-accent-yellow" title="First time this IP has been used at this location">new IP</span>'
+    ? ' <span class="badge bg-tint-yellow text-accent-yellow" title="First time this IP has been used at this location">New</span>'
     : '';
   return `<span class="font-mono text-xs text-muted"${title}>${esc(ip)}</span>${flag}`;
 }
