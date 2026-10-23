@@ -108,14 +108,33 @@ function plainText(html) {
 
 const hasTimes = (text) => /call\s*time/i.test(text) && /start\s*time/i.test(text);
 
-// A production is any event with a call time and a start time, in its title (council meetings:
-// "MVCC - Call Time 5:30 PM | Start Time 6:30 PM - Aubrey") or its description (other shoots).
-// Everything else on the calendar is ignored.
-function describe(key, item, start, end, timeZone) {
+// Every event is kept. Events with a call time and a start time, in the title (council meetings:
+// "MVCC - Call Time 5:30 PM | Start Time 6:30 PM - Aubrey") or the description (other shoots), are
+// confirmed productions automatically. Any other event becomes one when an admin edits it; until
+// then it's just shown on the calendar.
+function describe(key, item, start, end, allDay, timeZone) {
   const summary = (item.summary || '').trim() || '(No title)';
   const description = plainText(item.description);
   const timesFrom = hasTimes(summary) ? summary : hasTimes(description) ? description : null;
-  if (!timesFrom) return null;
+  const event = {
+    key,
+    summary,
+    location: (item.location || '').trim(),
+    start: start.toISOString(),
+    end: end.toISOString(),
+    allDay,
+    cancelled: item.component.getFirstPropertyValue('status') === 'CANCELLED' || /\bcancel+ed\b/i.test(summary),
+    production: {
+      confirmed: false,
+      body: bodyName(summary),
+      title: summary,
+      callAt: start.toISOString(), // an edited event's own time stands in for its call time
+      startAt: null,
+      titleCallTime: null,
+      people: [],
+    },
+  };
+  if (!timesFrom) return event;
 
   const body = bodyName(summary);
   const times = titleTimes(timesFrom);
@@ -125,13 +144,9 @@ function describe(key, item, start, end, timeZone) {
     : zonedDate(timeZone, { ...day, hour: Math.floor(times.start / 60), minute: times.start % 60 });
   const firstLine = description.split('\n').map((l) => l.trim()).find(Boolean) || '';
   return {
-    key,
-    summary,
-    location: (item.location || '').trim(),
-    start: start.toISOString(),
-    end: end.toISOString(),
-    cancelled: item.component.getFirstPropertyValue('status') === 'CANCELLED' || /\bcancel+ed\b/i.test(summary),
+    ...event,
     production: {
+      confirmed: true,
       body,
       // The description usually opens with the full name: "City of Mountain View - City Council Meeting".
       title: firstLine && firstLine.length < 120 && !/call\s*time/i.test(firstLine) ? firstLine : body,
@@ -176,7 +191,7 @@ export function parseCalendar(text, from, to) {
     const allDay = startTime.isDate;
     const start = toDate(startTime, timeZone);
     const end = endTime ? toDate(endTime, timeZone) : new Date(start.getTime() + (allDay ? DAY : 0));
-    const event = end > from && start < to && describe(key, item, start, end, timeZone);
+    const event = end > from && start < to && describe(key, item, start, end, allDay, timeZone);
     if (event) events.push(event);
   };
 
@@ -206,7 +221,8 @@ export async function sync() {
       const res = await fetch(FEED_URL, { signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error(`Google Calendar returned HTTP ${res.status}`);
       const now = Date.now();
-      const events = parseCalendar(await res.text(), new Date(now - PAST_DAYS * DAY), new Date(now + FUTURE_DAYS * DAY));
+      const text = await res.text();
+      const events = parseCalendar(text, new Date(now - PAST_DAYS * DAY), new Date(now + FUTURE_DAYS * DAY));
       const changed = JSON.stringify(events) !== JSON.stringify(cache.events) || cache.error;
       cache = { events, syncedAt: new Date().toISOString(), error: null };
       if (changed) live.changed();
@@ -307,6 +323,8 @@ export function calendarView(from, to) {
       location: place(matchLocation(event)),
       people: event.production.people.map((p) => ({ ...p, ...matchName(p.name) })),
     };
+    // Saving an edit, even one that keeps the calendar's values, confirms the event.
+    const edited = overrides.has(event.key);
     const override = overrides.get(event.key) || { location: null, operators: null };
     const overriddenPeople = override.operators?.filter((id) => operatorById.has(id)).map((id) => {
       const op = operatorById.get(id);
@@ -316,6 +334,8 @@ export function calendarView(from, to) {
       ...event,
       production: {
         ...event.production,
+        confirmed: event.production.confirmed || edited,
+        edited,
         auto,
         location: override.location === null ? auto.location : place(locationById.get(override.location)),
         people: overriddenPeople ?? auto.people,
@@ -324,7 +344,9 @@ export function calendarView(from, to) {
     };
   };
 
-  const events = cache.events.filter((e) => new Date(e.end) > from && new Date(e.start) < to).map(resolve);
+  const events = cache.events
+    .filter((e) => new Date(e.end) > from && new Date(e.start) < to)
+    .map(resolve);
 
   const now = Date.now();
   const unknownNames = new Map();
@@ -334,6 +356,7 @@ export function calendarView(from, to) {
     const start = new Date(event.start).getTime();
     if (event.cancelled || start < now - DAY || start > now + PROBLEM_DAYS * DAY) continue;
     const resolved = resolve(event).production;
+    if (!resolved.confirmed) continue;
     for (const p of resolved.people) {
       if (p.problem === 'unknown') unknownNames.set(p.name, (unknownNames.get(p.name) || 0) + 1);
       if (p.problem === 'ambiguous') ambiguousNames.set(p.name, (ambiguousNames.get(p.name) || 0) + 1);
@@ -349,4 +372,80 @@ export function calendarView(from, to) {
     events,
     problems: { unknownNames: counted(unknownNames), ambiguousNames: counted(ambiguousNames), unplaced: counted(unplaced) },
   };
+}
+
+// ---------- Coverage: which productions each location has, and whether anyone came ----------
+
+const LATE_FOR_MS = 8 * 60 * 60 * 1000; // a missed production shows as late for this long after call time
+const NEXT_DAYS = 60; // how far ahead to look for a location's next production
+
+// Whether there's calendar data to show: configured, and fetched at least once.
+export const calendarReady = () => Boolean(FEED_URL && cache.syncedAt);
+
+// Per location id: the production being covered now (`current`), one whose call time has passed
+// with nobody there (`late`), and the next one coming up (`next`). Worked out from the calendar
+// and check-ins each time; nothing is stored.
+//
+// A production is covered once anyone has been checked in at its location at or after its call
+// time (arriving early counts if they're still there at call time). It stays covered after they
+// check out: end times are ignored.
+export function coverage(now = new Date()) {
+  const result = new Map();
+  if (!FEED_URL) return result;
+  const { events } = calendarView(new Date(now - LATE_FOR_MS), new Date(now.getTime() + NEXT_DAYS * DAY));
+  const phones = new Map(db.listOperators().map((op) => [op.id, op.phone]));
+  const slim = (e) => ({
+    key: e.key,
+    title: e.production.title,
+    body: e.production.body,
+    summary: e.summary,
+    address: e.location,
+    location: e.production.location,
+    cancelled: e.cancelled,
+    callAt: e.production.callAt,
+    startAt: e.production.startAt,
+    people: e.production.people.map((p) => ({
+      name: p.name,
+      trainee: p.trainee,
+      operator: p.operator && { ...p.operator, phone: phones.get(p.operator.id) || '' },
+    })),
+  });
+
+  const byLocation = new Map();
+  for (const e of events) {
+    const loc = e.production.location;
+    // Only confirmed productions count; unconfirmed ones are for the calendar page.
+    if (!loc || e.cancelled || !e.production.confirmed) continue;
+    byLocation.set(loc.id, [...(byLocation.get(loc.id) || []), e]);
+  }
+
+  for (const [locationId, list] of byLocation) {
+    const checkins = db.checkinsAtLocationSince(locationId, new Date(now - LATE_FOR_MS).toISOString());
+    // Check-ins that cover a production: there at some point at or after its call time.
+    const coveringCheckins = (e) => {
+      const call = new Date(e.production.callAt).getTime();
+      return checkins.filter((c) => new Date(c.in_at) <= now && (!c.out_at || new Date(c.out_at).getTime() > call));
+    };
+    const covered = (e) => coveringCheckins(e).length > 0;
+    // How long after call time the first person arrived; 0 if someone was already there.
+    const arrivedLateMs = (e) => {
+      const call = new Date(e.production.callAt).getTime();
+      const firstIn = Math.min(...coveringCheckins(e).map((c) => new Date(c.in_at).getTime()));
+      return Math.max(0, firstIn - call);
+    };
+    // Call time passed, within the last LATE_FOR_MS.
+    const started = list.filter((e) => {
+      const call = new Date(e.production.callAt).getTime();
+      return call <= now.getTime() && call > now.getTime() - LATE_FOR_MS;
+    });
+    const upcoming = list.filter((e) => new Date(e.production.callAt) > now);
+    const current = started.filter(covered).at(-1);
+    const late = started.filter((e) => !covered(e)).at(-1);
+    result.set(locationId, {
+      current: current ? { ...slim(current), arrivedLateMs: arrivedLateMs(current) } : null,
+      late: late ? slim(late) : null,
+      next: upcoming[0] ? slim(upcoming[0]) : null,
+    });
+  }
+  return result;
 }

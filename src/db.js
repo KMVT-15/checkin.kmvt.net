@@ -72,8 +72,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS events_location_ip_type ON events(location_id, ip, type, at);
 `);
 
-// Manual changes to calendar meetings, kept across calendar refreshes. `event_key` is the event's
-// key from calendar.js. NULL means "as the calendar says".
+// Manual edits to calendar events, kept across calendar refreshes. Having a row confirms the event as
+// a production. `event_key` is the event's key from calendar.js; NULL means "as the calendar says".
 db.exec(`
   CREATE TABLE IF NOT EXISTS calendar_overrides (
     event_key TEXT PRIMARY KEY,
@@ -207,11 +207,11 @@ export function calendarOverrides() {
   }]));
 }
 
+export function clearCalendarOverride(eventKey) {
+  db.prepare('DELETE FROM calendar_overrides WHERE event_key = ?').run(eventKey);
+}
+
 export function setCalendarOverride(eventKey, { location, operators }) {
-  if (location === null && operators === null) {
-    db.prepare('DELETE FROM calendar_overrides WHERE event_key = ?').run(eventKey);
-    return;
-  }
   db.prepare(`
     INSERT INTO calendar_overrides (event_key, location, operators, updated_at) VALUES (?, ?, ?, ?)
     ON CONFLICT (event_key) DO UPDATE SET location = excluded.location, operators = excluded.operators,
@@ -353,6 +353,13 @@ export function locationNames() {
   return db.prepare(`
     SELECT id, name FROM locations WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE
   `).all();
+}
+
+// Check-ins at a location that were still going at `since` or started after it.
+export function checkinsAtLocationSince(locationId, since) {
+  return db.prepare(`
+    SELECT in_at, out_at FROM checkins WHERE location_id = ? AND (out_at IS NULL OR out_at > ?)
+  `).all(locationId, since);
 }
 
 // The most recent finished check-in at each location. One index lookup per location, so it stays

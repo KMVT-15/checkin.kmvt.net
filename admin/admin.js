@@ -121,9 +121,10 @@ async function attempt(fn) {
 }
 
 // A modal in the site's style, used instead of the browser's confirm() and prompt().
-// With `value` it asks for text and resolves to it (`optional` allows it blank); otherwise it
-// resolves to true. Cancel, Escape or clicking outside resolves to null.
-function modal({ title, message = '', value = null, optional = false, placeholder = '', confirmLabel = 'OK', danger = false }) {
+// With `value` it asks for text and resolves to it (`optional` allows it blank). With `choices`
+// ([{ value, label }]) it asks to pick one and resolves to its value. Otherwise it resolves to true.
+// Cancel, Escape or clicking outside resolves to null.
+function modal({ title, message = '', value = null, optional = false, placeholder = '', choices = null, confirmLabel = 'OK', danger = false }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'dialog';
   dialog.innerHTML = `
@@ -131,6 +132,11 @@ function modal({ title, message = '', value = null, optional = false, placeholde
       <h2 class="section-title"></h2>
       ${message ? '<p class="message"></p>' : ''}
       ${value !== null ? `<input class="input" name="value" ${optional ? '' : 'required'} autocomplete="off">` : ''}
+      ${choices ? `<div class="space-y-1">${choices.map((c, i) => `
+        <label class="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-card">
+          <input type="radio" name="choice" value="${esc(c.value)}" class="accent-kmvt-purple" ${i === 0 ? 'checked' : ''} required>
+          ${esc(c.label)}
+        </label>`).join('')}</div>` : ''}
       <div class="flex justify-end gap-2">
         <button type="button" class="btn" data-cancel>Cancel</button>
         <button type="submit" class="btn ${danger ? 'border-accent-red bg-accent-red text-white hover:bg-accent-red hover:brightness-110' : 'btn-primary'}"></button>
@@ -154,7 +160,7 @@ function modal({ title, message = '', value = null, optional = false, placeholde
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      finish(value !== null ? form.elements.value.value.trim() : true);
+      finish(value !== null ? form.elements.value.value.trim() : choices ? form.elements.choice.value : true);
     });
     dialog.querySelector('[data-cancel]').addEventListener('click', () => finish(null));
     dialog.addEventListener('click', (e) => { if (e.target === dialog) finish(null); });
@@ -166,7 +172,8 @@ function modal({ title, message = '', value = null, optional = false, placeholde
 }
 
 // Live updates: calls `onChange` when the page opens, whenever the server reports a change, and
-// after reconnecting. Elements with data-since="<iso>" show a ticking elapsed time.
+// after reconnecting. Elements with data-since="<iso>" show a ticking elapsed time, and
+// data-until="<iso>" a countdown.
 function live(onChange) {
   // At most one reload at a time; changes that arrive meanwhile trigger one more afterwards.
   let loading = false;
@@ -195,6 +202,7 @@ function live(onChange) {
 
 setInterval(() => {
   for (const el of document.querySelectorAll('[data-since]')) el.textContent = elapsed(el.dataset.since);
+  for (const el of document.querySelectorAll('[data-until]')) el.textContent = fmtTimer(new Date(el.dataset.until) - Date.now());
 }, 1000);
 
 function renderNav() {

@@ -1,143 +1,420 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dashboard · Control Room Check-in</title>
-  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
-  <link rel="icon" href="/assets/favicon.png" type="image/png">
-  <link rel="stylesheet" href="/assets/app.css">
-</head>
-<body class="min-h-screen bg-white">
-  <div id="nav"></div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dashboard · Control Room Check-in</title>
+    <link rel="icon" href="/assets/mark.svg" type="image/svg+xml" />
+    <link rel="icon" href="/assets/favicon.png" type="image/png" />
+    <link rel="stylesheet" href="/assets/app.css" />
+  </head>
+  <body class="min-h-screen bg-white">
+    <div id="nav"></div>
 
-  <main class="mx-auto max-w-6xl space-y-8 px-4 py-6">
-    <div class="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <p class="eyebrow">Control Room Check-in</p>
-        <h1 class="page-title">Dashboard</h1>
-      </div>
-      <p id="summary" class="font-heading text-lg font-bold text-muted"></p>
-    </div>
-
-    <section id="locations" class="space-y-3"></section>
-
-    <section>
-      <div class="mb-3 flex items-baseline justify-between">
-        <h2 class="section-title">Recent activity</h2>
-        <a href="/log" class="text-sm text-kmvt-blue underline underline-offset-2">Full log</a>
-      </div>
-      <div class="panel overflow-x-auto">
-        <table class="table">
-          <thead><tr><th>Time</th><th>Event</th><th>Operator</th><th>Location</th><th>IP</th></tr></thead>
-          <tbody id="activity"></tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <script src="/admin.js"></script>
-  <script>
-    const LONG_HOURS = 12;
-
-    function operatorLine(checkin) {
-      const long = (Date.now() - new Date(checkin.in_at)) / 3600000 >= LONG_HOURS;
-      return `
-        <div class="flex flex-wrap items-start gap-x-6 gap-y-3">
-          <div class="min-w-48 flex-1">
-            <p class="font-heading text-xl font-extrabold">${esc(fullName(checkin))}</p>
-            ${phoneLink(checkin.phone, 'text-muted')}
-          </div>
-          <!-- Fixed widths and value heights keep the columns lined up across rows. -->
-          <div class="w-20">
-            <p class="label mb-0">Checked in</p>
-            <p class="flex h-8 items-center font-heading text-2xl font-extrabold tabular-nums">${fmtTime(checkin.in_at)}</p>
-          </div>
-          <div class="w-40">
-            <p class="label mb-0">Elapsed</p>
-            <p class="flex h-8 items-center font-heading text-2xl font-extrabold whitespace-nowrap tabular-nums ${long ? 'text-accent-yellow' : 'text-accent-green'}" data-since="${esc(checkin.in_at)}">${elapsed(checkin.in_at)}</p>
-          </div>
-          <div class="w-40">
-            <p class="label mb-0">IP</p>
-            <p class="flex h-8 items-center gap-1">${ipCell(checkin.in_ip, checkin.in_ip_new)}</p>
-          </div>
-          <button class="btn btn-sm self-center" data-close="${checkin.id}" data-name="${esc(fullName(checkin))}">Check out</button>
+    <main class="mx-auto max-w-6xl space-y-8 px-4 py-6">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p class="eyebrow">Control Room Check-in</p>
+          <h1 class="page-title">Dashboard</h1>
         </div>
-        ${long ? `<p class="mt-2"><span class="badge bg-tint-yellow text-accent-yellow">Checked in over ${LONG_HOURS} hours. Forgot to check out?</span></p>` : ''}`;
-    }
+        <p id="summary" class="font-heading text-lg font-bold text-muted"></p>
+      </div>
 
-    function locationRow(loc, here) {
-      if (here.length) {
-        return `
-          <div class="flex overflow-hidden rounded-lg border border-kmvt-green/40 bg-white">
-            <div class="w-2 shrink-0 bg-kmvt-green"></div>
-            <div class="flex flex-1 flex-col gap-4 p-4 md:flex-row md:items-center">
-              <div class="md:w-52 md:shrink-0">
-                <h2 class="font-heading text-lg font-extrabold">${esc(loc.name)}</h2>
-                <span class="badge bg-kmvt-green text-white">Staffed</span>
-              </div>
-              <div class="flex-1 divide-y divide-rule">
-                ${here.map((c) => `<div class="py-4 first:pt-0 last:pb-0">${operatorLine(c)}</div>`).join('')}
-              </div>
-            </div>
-          </div>`;
+      <section id="locations" class="space-y-3"></section>
+
+      <section>
+        <div class="mb-3 flex items-baseline justify-between">
+          <h2 class="section-title">Recent activity</h2>
+          <a
+            href="/log"
+            class="text-sm text-kmvt-blue underline underline-offset-2"
+            >Full log</a
+          >
+        </div>
+        <div class="panel overflow-x-auto">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Event</th>
+                <th>Operator</th>
+                <th>Location</th>
+                <th>IP</th>
+              </tr>
+            </thead>
+            <tbody id="activity"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="details" class="dialog">
+      <div class="space-y-4 p-6">
+        <div>
+          <h2 id="d-title" class="section-title"></h2>
+          <p id="d-body" class="text-sm text-muted"></p>
+        </div>
+        <dl
+          id="d-facts"
+          class="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-2 text-sm"
+        ></dl>
+        <div class="flex justify-end gap-2">
+          <a id="d-calendar" class="btn" href="/calendar">Open in calendar</a>
+          <button id="d-close" class="btn btn-primary">Close</button>
+        </div>
+      </div>
+    </dialog>
+
+    <script src="/admin.js"></script>
+    <script>
+      const LONG_HOURS = 12;
+      const productions = new Map(); // key -> production, for the details panel
+      let openByLocation = new Map(); // location id -> open check-ins, for Check out
+
+      // "Today", "Tomorrow" or "Tue, Oct 27"
+      function dayLabel(iso) {
+        const d = new Date(iso);
+        const days = Math.round(
+          (new Date(d.getFullYear(), d.getMonth(), d.getDate()) -
+            new Date().setHours(0, 0, 0, 0)) /
+            86400000,
+        );
+        return days === 0 ? "Today" : days === 1 ? "Tomorrow" : fmtDate(iso);
       }
-      const last = loc.last
-        ? `Last: ${esc(fullName(loc.last))}, ${esc(fmtDateTime(loc.last.in_at))}–${esc(fmtTime(loc.last.out_at))}`
-        : 'Nobody has checked in here yet';
-      return `
-        <div class="flex overflow-hidden rounded-lg border border-card-border bg-card">
-          <div class="w-2 shrink-0 bg-zinc-300"></div>
-          <div class="flex flex-1 flex-col gap-1 p-4 md:flex-row md:items-center md:gap-4">
-            <div class="md:w-52 md:shrink-0">
-              <h2 class="font-heading text-lg font-extrabold text-muted">${esc(loc.name)}</h2>
-              <span class="badge bg-zinc-200 text-accent-gray">Unstaffed</span>
+
+      function crew(p, withPhones) {
+        if (!p.people.length)
+          return '<span class="text-muted">Unassigned</span>';
+        return p.people
+          .map((person) => {
+            const name = person.operator
+              ? esc(person.operator.name)
+              : `${esc(person.name)}?`;
+            const phone =
+              withPhones && person.operator?.phone
+                ? ` ${phoneLink(person.operator.phone, "text-muted")}`
+                : "";
+            return `<span class="whitespace-nowrap">${name}${person.trainee ? " (training)" : ""}${phone}</span>`;
+          })
+          .join(", ");
+      }
+
+      // The production's name, which opens its details.
+      function productionTitle(p, cls = "text-xl font-extrabold") {
+        productions.set(p.key, p);
+        return `<button class="text-left font-heading ${cls} hover:underline" data-details="${esc(p.key)}">${esc(p.title)}</button>`;
+      }
+
+      const isToday = (iso) => dayLabel(iso) === "Today";
+
+      // The two labelled values on the right of every row: a time, then something wider. Fixed widths
+      // keep both columns lined up across rows.
+      function stat(label, value, cls = "", attrs = "", width = "w-24") {
+        return `
+        <div class="${width} shrink-0">
+          <p class="label mb-0">${label}</p>
+          <p class="flex h-8 items-center font-heading text-2xl font-extrabold whitespace-nowrap tabular-nums ${cls}" ${attrs}>${value}</p>
+        </div>`;
+      }
+
+      // Every row: coloured bar, location and status on the left, one main line, stats on the right.
+      const wide = (label, value, cls = "", attrs = "") =>
+        stat(label, value, cls, attrs, "w-44");
+
+      function row({
+        name,
+        status,
+        tone,
+        main,
+        sub,
+        stats = "",
+        actions = "",
+      }) {
+        const tones = {
+          late: [
+            "border-accent-red/50 bg-white",
+            "bg-accent-red",
+            "bg-accent-red text-white",
+          ],
+          today: [
+            "border-accent-yellow/50 bg-white",
+            "bg-accent-yellow",
+            "bg-accent-yellow text-white",
+          ],
+          staffed: [
+            "border-kmvt-green/40 bg-white",
+            "bg-kmvt-green",
+            "bg-kmvt-green text-white",
+          ],
+          unstaffed: [
+            "border-card-border bg-card",
+            "bg-zinc-300",
+            "bg-zinc-200 text-accent-gray",
+          ],
+        };
+        const [box, bar, badge] = tones[tone];
+        return `
+        <div class="flex overflow-hidden rounded-lg border ${box}">
+          <div class="w-2 shrink-0 ${bar}"></div>
+          <div class="flex flex-1 flex-col gap-4 p-4 md:flex-row md:items-center">
+            <div class="md:w-44 md:shrink-0">
+              <h2 class="font-heading text-lg font-extrabold">${esc(name)}</h2>
+              <span class="badge ${badge}">${status}</span>
             </div>
-            <p class="text-sm text-muted">${last}</p>
+            <div class="flex flex-1 flex-wrap items-center gap-x-6 gap-y-3">
+              <div class="min-w-48 flex-1">${main}<div class="text-sm">${sub}</div></div>
+              ${stats}
+              <div class="flex w-24 shrink-0 flex-col items-end gap-1">${actions}</div>
+            </div>
           </div>
         </div>`;
-    }
+      }
 
-    function render(data) {
-      const byLocation = new Map(data.locations.map((l) => [l.id, []]));
-      for (const checkin of data.open) byLocation.get(checkin.location_id)?.push(checkin);
-      const staffed = data.locations.filter((l) => byLocation.get(l.id).length).length;
+      // Unstaffed with nothing today: one quiet line.
+      function quietRow(name, main, details) {
+        return `
+        <div class="flex overflow-hidden rounded-lg border border-card-border bg-card">
+          <div class="w-2 shrink-0 bg-zinc-300"></div>
+          <div class="flex flex-1 flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2.5 text-sm">
+            <div class="flex items-center gap-2 md:w-44 md:shrink-0">
+              <h2 class="font-heading font-bold text-muted">${esc(name)}</h2>
+            </div>
+            <div class="min-w-48 flex-1 text-muted">${main}</div>
+            <div class="text-muted tabular-nums">${details}</div>
+          </div>
+        </div>`;
+      }
 
-      document.getElementById('summary').textContent = data.locations.length
-        ? `${staffed} of ${data.locations.length} location${data.locations.length === 1 ? '' : 's'} staffed`
-        : '';
+      function locationRow(loc, here, calendarReady) {
+        const p = loc.productions || {};
 
-      // Staffed locations first; the API already sorts by name.
-      const locations = [...data.locations].sort((a, b) => !byLocation.get(a.id).length - !byLocation.get(b.id).length);
-      document.getElementById('locations').innerHTML = locations.length
-        ? locations.map((loc) => locationRow(loc, byLocation.get(loc.id))).join('')
-        : '<p class="text-sm text-muted">No locations yet. <a class="text-kmvt-blue underline" href="/locations">Add one</a> to get a check-in URL.</p>';
+        if (here.length) {
+          // Staffed since whoever got there first.
+          const first = here.reduce((a, b) => (a.in_at <= b.in_at ? a : b));
+          const long =
+            (Date.now() - new Date(first.in_at)) / 3600000 >= LONG_HOURS;
+          const who = here
+            .map(
+              (c) =>
+                `<span class="whitespace-nowrap">${esc(fullName(c))} ${phoneLink(c.phone, "text-muted")}</span>`,
+            )
+            .join(", ");
+          return row({
+            name: loc.name,
+            status: "Staffed",
+            tone: "staffed",
+            main: p.current
+              ? productionTitle(p.current)
+              : `<p class="font-heading text-xl font-extrabold">${esc(fullName(first))}</p>`,
+            sub:
+              (p.current ? who : phoneLink(first.phone, "text-muted")) +
+              // Arrived after call time (a minute or more), with nobody there before them.
+              (p.current?.arrivedLateMs >= 60000
+                ? ` <span class="font-bold text-accent-red">(${fmtDuration(p.current.arrivedLateMs)} late)</span>`
+                : "") +
+              (long
+                ? ` <span class="badge bg-tint-yellow text-accent-yellow">Over ${LONG_HOURS} hours</span>`
+                : ""),
+            stats:
+              stat("Checked in", fmtTime(first.in_at)) +
+              wide(
+                "Elapsed",
+                elapsed(first.in_at),
+                long ? "text-accent-yellow" : "text-accent-green",
+                `data-since="${esc(first.in_at)}"`,
+              ),
+            actions: `<button class="btn btn-sm" data-checkout="${loc.id}">Check out</button>`,
+          });
+        }
 
-      document.getElementById('activity').innerHTML = data.events.length
-        ? data.events.map((e) => `
+        if (p.late) {
+          return row({
+            name: loc.name,
+            status: "Late",
+            tone: "late",
+            main: productionTitle(p.late),
+            sub: crew(p.late, true),
+            stats:
+              stat("Call time", fmtTime(p.late.callAt)) +
+              wide(
+                "Late by",
+                elapsed(p.late.callAt),
+                "text-accent-red",
+                `data-since="${esc(p.late.callAt)}"`,
+              ),
+          });
+        }
+
+        // A production later today with nobody there yet: count down to its call time.
+        if (p.next && isToday(p.next.callAt)) {
+          return row({
+            name: loc.name,
+            status: "Today",
+            tone: "today",
+            main: productionTitle(p.next),
+            sub: crew(p.next, true),
+            stats:
+              stat("Call time", fmtTime(p.next.callAt)) +
+              wide(
+                "Call in",
+                fmtTimer(new Date(p.next.callAt) - Date.now()),
+                "text-accent-yellow",
+                `data-until="${esc(p.next.callAt)}"`,
+              ),
+          });
+        }
+
+        return quietRow(
+          loc.name,
+          p.next
+            ? `${productionTitle(p.next, "font-medium text-ink")} · ${crew(p.next)}`
+            : calendarReady
+              ? "No upcoming productions"
+              : "Nobody checked in",
+          p.next
+            ? `${dayLabel(p.next.callAt)} · ${fmtTime(p.next.callAt)}`
+            : "",
+        );
+      }
+
+      function render(data) {
+        const byLocation = new Map(data.locations.map((l) => [l.id, []]));
+        for (const checkin of data.open)
+          byLocation.get(checkin.location_id)?.push(checkin);
+        openByLocation = byLocation;
+        const state = (l) =>
+          byLocation.get(l.id).length
+            ? "staffed"
+            : l.productions?.late
+              ? "late"
+              : l.productions?.next && isToday(l.productions.next.callAt)
+                ? "today"
+                : "unstaffed";
+        const count = (s) =>
+          data.locations.filter((l) => state(l) === s).length;
+
+        document.getElementById("summary").textContent = data.locations.length
+          ? `${count("staffed")} of ${data.locations.length} location${data.locations.length === 1 ? "" : "s"} staffed` +
+            (count("late") ? ` · ${count("late")} late` : "")
+          : "";
+
+        // Late, then later today, then staffed, then unstaffed by whose next production is soonest.
+        const order = { late: 0, today: 1, staffed: 2, unstaffed: 3 };
+        const nextCall = (l) => l.productions?.next?.callAt ?? "9999";
+        const locations = [...data.locations].sort(
+          (a, b) =>
+            order[state(a)] - order[state(b)] ||
+            (state(a) === "unstaffed"
+              ? nextCall(a).localeCompare(nextCall(b))
+              : 0),
+        );
+        document.getElementById("locations").innerHTML = locations.length
+          ? locations
+              .map((loc) =>
+                locationRow(loc, byLocation.get(loc.id), data.calendarReady),
+              )
+              .join("")
+          : '<p class="text-sm text-muted">No locations yet. <a class="text-kmvt-blue underline" href="/locations">Add one</a> to get a check-in URL.</p>';
+
+        document.getElementById("activity").innerHTML = data.events.length
+          ? data.events
+              .map(
+                (e) => `
             <tr>
               <td class="whitespace-nowrap">${esc(fmtDateTime(e.at))}</td>
               <td>${eventBadge(e.type)}</td>
               <td>${e.operator_id ? esc(fullName(e)) : '<span class="text-muted">—</span>'}</td>
-              <td>${esc(e.location_name ?? '')}</td>
+              <td>${esc(e.location_name ?? "")}</td>
               <td>${ipCell(e.ip, e.new_ip, e.user_agent)}</td>
-            </tr>`).join('')
-        : '<tr><td colspan="5" class="text-muted">Nothing yet.</td></tr>';
-    }
+            </tr>`,
+              )
+              .join("")
+          : '<tr><td colspan="5" class="text-muted">Nothing yet.</td></tr>';
+      }
 
-    async function load() {
-      const data = await attempt(() => api('/dashboard'));
-      if (data) render(data);
-    }
+      async function load() {
+        const data = await attempt(() => api("/dashboard"));
+        if (data) render(data);
+      }
 
-    document.getElementById('locations').addEventListener('click', async (e) => {
-      const btn = e.target.closest('[data-close]');
-      if (!btn) return;
-      if (!await modal({ title: `Check out ${btn.dataset.name}?`, confirmLabel: 'Check out' })) return;
-      await attempt(() => api(`/checkins/${btn.dataset.close}/close`, 'POST'));
-    });
+      // Check out: confirm for one person, or pick who when several are checked in.
+      document
+        .getElementById("locations")
+        .addEventListener("click", async (e) => {
+          const locationId =
+            e.target.closest("[data-checkout]")?.dataset.checkout;
+          const here = locationId && openByLocation.get(Number(locationId));
+          if (!here?.length) return;
+          const id =
+            here.length === 1
+              ? (await modal({
+                  title: `Check out ${fullName(here[0])}?`,
+                  confirmLabel: "Check out",
+                })) && here[0].id
+              : await modal({
+                  title: "Check out who?",
+                  choices: here.map((c) => ({
+                    value: c.id,
+                    label: `${fullName(c)} (since ${fmtTime(c.in_at)})`,
+                  })),
+                  confirmLabel: "Check out",
+                });
+          if (id) await attempt(() => api(`/checkins/${id}/close`, "POST"));
+        });
 
-    live(load);
-  </script>
-</body>
+      // ---------- Production details ----------
+
+      const details = document.getElementById("details");
+
+      function showDetails(p) {
+        const call = new Date(p.callAt);
+        document.getElementById("d-title").textContent = p.title;
+        document.getElementById("d-body").textContent = p.cancelled
+          ? `${p.body} · Cancelled`
+          : p.body;
+        const facts = [
+          [
+            "Date",
+            `${dayLabel(p.callAt)}${dayLabel(p.callAt) === fmtDate(p.callAt) ? "" : `, ${fmtDate(p.callAt)}`}`,
+          ],
+          ["Call time", fmtTime(p.callAt)],
+          ["Starts", p.startAt ? fmtTime(p.startAt) : "—"],
+          ["Location", p.location ? esc(p.location.name) : "No location"],
+          ["Address", p.address ? esc(p.address) : "—"],
+          [
+            "Operators",
+            p.people.length
+              ? p.people
+                  .map((person) => crew({ people: [person] }, true))
+                  .join("<br>")
+              : "Unassigned",
+          ],
+        ];
+        document.getElementById("d-facts").innerHTML = facts
+          .map(
+            ([label, value]) =>
+              `<dt class="font-heading font-bold text-muted">${label}</dt><dd>${value}</dd>`,
+          )
+          .join("");
+        document.getElementById("d-calendar").href =
+          `/calendar?view=list&date=${call.getFullYear()}-${pad(call.getMonth() + 1)}-${pad(call.getDate())}`;
+        details.showModal();
+      }
+
+      document.getElementById("locations").addEventListener("click", (e) => {
+        const key = e.target.closest("[data-details]")?.dataset.details;
+        if (key && productions.has(key)) showDetails(productions.get(key));
+      });
+      document
+        .getElementById("d-close")
+        .addEventListener("click", () => details.close());
+      details.addEventListener("click", (e) => {
+        if (e.target === details) details.close();
+      });
+
+      live(load);
+      // Productions turn late at their call time, with nothing else changing; re-check regularly.
+      setInterval(load, 30000);
+    </script>
+  </body>
 </html>

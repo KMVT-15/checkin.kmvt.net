@@ -40,8 +40,9 @@
   <dialog id="override" class="dialog">
     <form id="override-form" class="space-y-4 p-6">
       <div>
-        <h2 class="section-title">Edit production</h2>
+        <h2 id="ov-title" class="section-title">Edit production</h2>
         <p id="ov-what" class="text-sm text-muted"></p>
+        <p id="ov-confirms" class="mt-2 hidden rounded bg-tint-yellow px-2 py-1.5 text-xs text-accent-yellow">Saving makes this a production: the dashboard will expect someone there at this time.</p>
       </div>
       <div>
         <label class="label" for="ov-location">Location</label>
@@ -118,24 +119,34 @@
 
     function productionRow(e) {
       const m = e.production;
+      const time = e.allDay ? 'All day' : fmtTime(m.callAt);
+      // Not a production (yet): just the event, in gray. Editing it confirms it.
+      if (!m.confirmed) {
+        return `
+          <div class="flex flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2.5 text-sm text-muted">
+            <div class="w-24 shrink-0 tabular-nums">${time}</div>
+            <p class="min-w-56 flex-1 ${e.cancelled ? 'line-through' : ''}">${esc(e.summary)}</p>
+            <button class="btn btn-sm" data-edit="${esc(e.key)}">Edit</button>
+          </div>`;
+      }
       const people = m.people.length
         ? m.people.map(personChip).join(' ')
-        : '<span class="badge bg-tint-gray text-accent-gray">Unassigned</span>';
+        : '<span class="badge bg-tint-yellow text-accent-yellow">Unassigned</span>';
       const place = m.location
         ? `<span class="badge bg-tint-purple text-kmvt-purple">${esc(m.location.name)}</span>`
         : '<span class="badge bg-tint-gray text-accent-gray" title="No location matches this production. Set calendar matching on the Locations page.">No location</span>';
       return `
-        <div class="flex flex-wrap items-start gap-x-6 gap-y-2 px-4 py-3 ${e.cancelled ? 'opacity-50' : ''}">
+        <div class="flex flex-wrap items-start gap-x-6 gap-y-2 px-4 py-3 ${e.cancelled ? 'opacity-60' : ''}">
           <div class="w-24 shrink-0">
-            <p class="font-heading text-xl font-extrabold tabular-nums">${fmtTime(m.callAt)}</p>
-            <p class="text-xs text-muted">${m.startAt ? `Starts ${fmtTime(m.startAt)}` : 'Call time'}</p>
+            <p class="font-heading text-xl font-extrabold tabular-nums">${time}</p>
+            <p class="text-xs text-muted">${m.startAt ? `Starts ${fmtTime(m.startAt)}` : e.allDay ? '' : 'Call time'}</p>
           </div>
           <div class="min-w-56 flex-1">
             <p class="font-heading font-bold ${e.cancelled ? 'line-through' : ''}">${esc(m.title)}</p>
             <p class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
               <span class="font-heading font-bold">${esc(m.body)}</span> ${place}
               ${e.cancelled ? '<span class="badge bg-tint-red text-accent-red">Cancelled</span>' : ''}
-              ${m.overridden.location || m.overridden.people ? '<span class="badge bg-tint-purple text-kmvt-purple" title="Location or operators set by hand">Edited</span>' : ''}
+              ${m.edited ? '<span class="badge bg-tint-purple text-kmvt-purple" title="Edited by hand">Edited</span>' : ''}
               ${m.titleCallTime ? `<span class="badge bg-tint-yellow text-accent-yellow" title="The event sits at ${fmtTime(m.callAt)} in Google Calendar, but its title says the call time is ${m.titleCallTime}.">Title says call ${m.titleCallTime}</span>` : ''}
             </p>
           </div>
@@ -149,19 +160,29 @@
     // A production in the month grid: call time, body and who's going. Click to edit.
     function productionChip(e) {
       const m = e.production;
+      const time = e.allDay ? 'All day' : fmtTime(m.callAt);
+      // Not a production (yet): a plain gray chip. Click to edit, which confirms it.
+      if (!m.confirmed) {
+        return `
+          <button data-edit="${esc(e.key)}" title="${esc(e.summary)}"
+            class="block w-full truncate rounded bg-tint-gray px-1.5 py-0.5 text-left text-xs text-muted hover:brightness-95 ${e.cancelled ? 'line-through' : ''}">
+            <span class="tabular-nums">${time}</span> ${esc(e.summary)}
+          </button>`;
+      }
+      // Green: everyone matched. Yellow: nobody assigned. Red: a name needs attention.
       const tone = e.cancelled ? 'border-zinc-300 bg-tint-gray text-accent-gray line-through'
-        : !m.people.length ? 'border-zinc-300 bg-tint-gray'
+        : !m.people.length ? 'border-accent-yellow bg-tint-yellow'
         : m.people.some((p) => !p.operator) ? 'border-accent-red bg-tint-red'
         : 'border-kmvt-green bg-tint-green';
       const who = m.people.length
         ? m.people.map((p) => (p.operator ? p.operator.name : `${p.name}?`)).join(', ')
         : 'Unassigned';
       const tip = [m.title, m.location ? m.location.name : 'No location',
-        `Call ${fmtTime(m.callAt)}${m.startAt ? `, starts ${fmtTime(m.startAt)}` : ''}`, who].join('\n');
+        e.allDay ? 'All day' : `Call ${fmtTime(m.callAt)}${m.startAt ? `, starts ${fmtTime(m.startAt)}` : ''}`, who].join('\n');
       return `
         <button data-edit="${esc(e.key)}" title="${esc(tip)}"
           class="block w-full rounded border-l-[3px] px-1.5 py-1 text-left text-xs leading-snug text-ink hover:brightness-95 ${tone}">
-          <span class="font-heading font-bold tabular-nums">${fmtTime(m.callAt)}</span>
+          <span class="font-heading font-bold tabular-nums">${time}</span>
           <span class="font-heading font-bold">${esc(m.body)}</span>
           <span class="block truncate text-muted">${esc(who)}</span>
         </button>`;
@@ -281,7 +302,10 @@
     function openEditor(event) {
       editing = event;
       const m = event.production;
-      document.getElementById('ov-what').textContent = `${m.title} · ${fmtDateTime(m.callAt)}`;
+      document.getElementById('ov-title').textContent = m.confirmed ? 'Edit production' : 'Make this a production';
+      document.getElementById('ov-what').textContent = `${m.title} · ${event.allDay ? `${fmtDate(m.callAt)} · All day` : fmtDateTime(m.callAt)}`;
+      document.getElementById('ov-confirms').classList.toggle('hidden', m.confirmed);
+      document.getElementById('ov-reset').classList.toggle('hidden', !m.edited);
       document.getElementById('ov-error').classList.add('hidden');
 
       const autoName = m.auto.location ? m.auto.location.name : 'no match';
@@ -327,7 +351,11 @@
         operators: overrideForm.elements.opmode.value === 'set' ? ids : 'auto',
       });
     });
-    document.getElementById('ov-reset').addEventListener('click', () => saveOverride({ location: 'auto', operators: 'auto' }));
+    // Undo the edit; an event without call and start times goes back to being unconfirmed.
+    document.getElementById('ov-reset').addEventListener('click', async () => {
+      await attempt(() => api('/calendar/overrides', 'DELETE', { key: editing.key }));
+      dialog.close();
+    });
     document.getElementById('ov-cancel').addEventListener('click', () => dialog.close());
     document.getElementById('days').addEventListener('click', (e) => {
       const key = e.target.closest('[data-edit]')?.dataset.edit;

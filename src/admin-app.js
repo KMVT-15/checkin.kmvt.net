@@ -84,8 +84,12 @@ export function createAdminApp({ root, publicBaseUrl }) {
 
   app.get('/api/dashboard', (req, res) => {
     const last = new Map(db.lastVisits().map((visit) => [visit.location_id, visit]));
+    const productions = calendar.coverage();
     res.json({
-      locations: db.locationNames().map(({ id, name }) => ({ id, name, last: last.get(id) ?? null })),
+      calendarReady: calendar.calendarReady(),
+      locations: db.locationNames().map(({ id, name }) => ({
+        id, name, last: last.get(id) ?? null, productions: productions.get(id) ?? null,
+      })),
       open: db.listCheckins({ open: true }),
       // Wrong PINs stay in the full log, not the dashboard.
       events: db.listEvents({ limit: 20, types: ['check_in', 'check_out', 'auto_closed', 'admin_check_out'] }),
@@ -134,8 +138,9 @@ export function createAdminApp({ root, publicBaseUrl }) {
     res.json(calendar.calendarView(from, to));
   });
 
-  // Set a meeting's location and operators by hand. Each is "auto" (as the calendar says),
-  // or for location a location id or "none", and for operators a list of operator ids.
+  // Edit a calendar event, which confirms it as a production. Location and operators are each
+  // "auto" (as the calendar says), or for location a location id or "none", and for operators a
+  // list of operator ids.
   app.put('/api/calendar/overrides', (req, res) => {
     const key = String(req.body.key ?? '');
     if (!key) throw bad('Missing event key.');
@@ -153,6 +158,14 @@ export function createAdminApp({ root, publicBaseUrl }) {
       if (storedOperators.some((id) => !db.getOperator(id))) throw bad('An operator no longer exists.');
     }
     db.setCalendarOverride(key, { location: storedLocation, operators: storedOperators });
+    res.json({ ok: true });
+  });
+
+  // Undo an edit: back to what the calendar says (and unconfirmed, unless it has call and start times).
+  app.delete('/api/calendar/overrides', (req, res) => {
+    const key = String(req.body.key ?? '');
+    if (!key) throw bad('Missing event key.');
+    db.clearCalendarOverride(key);
     res.json({ ok: true });
   });
 
